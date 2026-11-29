@@ -134,11 +134,13 @@ describe("Home", () => {
 
     it("한 유형만 있으면 그 유형만 보여 준다", async () => {
       outletContext.role = "viewer";
-      responses[RECENT_URL] = { status: "success", result: { book: null, comic } };
+      responses[RECENT_URL] = { status: "success", result: { book: null, comic: { book_id: 5, title: "포맷 모름" } } };
       renderHome();
 
-      await screen.findByTestId("recent-view-comic");
+      const shown = await screen.findByTestId("recent-view-comic");
       expect(screen.queryByTestId("recent-view-book")).toBeNull();
+      // file_type 이 없으면 표지 요청 없이 "?" 상자를 그린다
+      expect(shown.querySelector(".cover-grid-placeholder").textContent).toBe("?");
     });
 
     it("최신 등록은 최근 조회 아래에 책 1권과 만화 1권을 보여 준다", async () => {
