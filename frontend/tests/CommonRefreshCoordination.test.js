@@ -411,6 +411,19 @@ describe("recordBookView", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("양의 정수가 아닌 bookId 로는 요청하지 않는다(경로 조작 방지)", async () => {
+    const tab = await openTab();
+
+    for (const bookId of ["../../admin/x", "7/../../x", "7?x=1", "-1", "1.5", "007", " 7", null]) {
+      expect(await tab.recordBookView("/comics", bookId)).toBe(false);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    // URL 경로 값처럼 문자열로 온 정수는 받는다
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
+    expect(await tab.recordBookView("/comics", "73")).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith("/api/comics/view-history/73", expect.objectContaining({ method: "POST" }));
+  });
+
   it("서버가 거부해도 예외를 던지지 않는다", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404 });
     const tab = await openTab();
