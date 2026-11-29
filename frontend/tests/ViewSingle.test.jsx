@@ -26,6 +26,7 @@ vi.mock("../src/Common", async () => {
   return {
     ...actual,
     jsonGetReq: vi.fn(),
+    recordBookView: vi.fn(() => Promise.resolve(true)),
     getApiUrlPrefix: vi.fn(() => "/api"),
   };
 });
@@ -159,6 +160,28 @@ describe("ViewSingle", () => {
     expect(Common.jsonGetReq).toHaveBeenCalledWith(
       `${expected}/categories/fiction`, null, expect.any(Function),
     );
+  });
+
+  it.each([
+    ["/comics", "/comics"],
+    ["", ""],
+  ])("standalone 뷰어로 연 책을 열람 이력에 기록한다 (api=%s)", async (api, expected) => {
+    mockUseParams.mockReturnValue({ entryId: "73", fileType: "pdf" });
+    mockUseSearchParams.mockReturnValue([
+      new URLSearchParams({ path: "/a/73.pdf", category: "1_웹툰/작품", api }),
+    ]);
+    Common.jsonGetReq.mockImplementation((_url, _headers, callback) => callback([]));
+
+    render(<ViewSingle />);
+
+    await waitFor(() => expect(Common.recordBookView).toHaveBeenCalledWith(expected, "73"));
+    expect(Common.recordBookView).toHaveBeenCalledTimes(1);
+  });
+
+  it("목록 화면 안에 붙은 뷰어는 열람 이력을 기록하지 않는다", async () => {
+    render(<ViewSingle bookId={42} fileType="pdf" filePath="/test.pdf" />);
+    await waitFor(() => expect(screen.getByTestId("view-pdf")).toBeTruthy());
+    expect(Common.recordBookView).not.toHaveBeenCalled();
   });
 
   it("standalone 모드에서 body 스타일을 잠근다", async () => {

@@ -7,7 +7,7 @@ import {
 } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import PropTypes from "prop-types";
-import { jsonGetReq } from "./Common";
+import { jsonGetReq, recordBookView } from "./Common";
 
 import "./ViewSingle.css";
 import "bootstrap/dist/css/bootstrap.min.css";
@@ -66,6 +66,13 @@ export default function ViewSingle(props) {
     paramFileType,
     paramFilePath,
   ]);
+
+  // standalone 뷰어로 연 책도 열람 이력에 남긴다. 이전·다음 이동은 페이지를 새로 열어 entryId가 바뀐다.
+  // 목록 화면 안에 붙은 경우(nested)는 View가 기록하므로 여기서 다시 기록하지 않는다.
+  useEffect(() => {
+    if (!standalone) return;
+    recordBookView(paramApiPrefix, entryId);
+  }, [standalone, paramApiPrefix, entryId]);
 
   // standalone 모드에서 body/html 스크롤 잠금 (iOS 바운스 방지)
   useEffect(() => {
