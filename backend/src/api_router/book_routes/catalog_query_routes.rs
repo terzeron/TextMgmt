@@ -491,7 +491,7 @@ struct LatestQuery {
     /// 만화만 쓴다. 이전 페이지의 `next_cursor`다.
     #[serde(default)]
     cursor: String,
-    /// 만화만 쓴다. 참이면 대표 권에 정식 표지가 있는 작품만 보낸다.
+    /// 만화만 쓴다. 참이면 대표 권 첫 이미지가 표지 모양(긴 세로 컷이 아님)인 작품만 보낸다.
     #[serde(default)]
     covered: bool,
 }

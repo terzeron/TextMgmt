@@ -222,7 +222,7 @@ pub trait BookManagerApi: Send + Sync {
         Err(UNIMPLEMENTED.to_string())
     }
 
-    /// 최신 만화 중 대표 권에 정식 표지가 있는 것만 모은 한 페이지.
+    /// 최신 만화 중 대표 권 첫 이미지가 표지 모양(긴 세로 컷이 아님)인 것만 모은 한 페이지.
     async fn get_covered_latest_comic_covers(&self, _size: i64, _cursor: &str, _exclude_categories: Option<&[String]>) -> Result<CoverPage, String> {
         Err(UNIMPLEMENTED.to_string())
     }

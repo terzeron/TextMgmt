@@ -16,7 +16,7 @@ const CONTENT_TYPES = [
     { key: "comic", apiPrefix: "/comics", viewBasePath: "/comics-view" },
 ];
 
-// 최신 등록에서 유형마다 보여 줄 권 수. 만화는 대표 권에 정식 표지가 있는 작품만 받는다.
+// 최신 등록에서 유형마다 보여 줄 권 수. 만화는 대표 권 첫 이미지가 긴 세로 컷이 아닌 작품만 받는다.
 const LATEST_COUNT = 2;
 const LATEST_URLS = {
     book: `/latest?limit=${LATEST_COUNT}`,

@@ -19,7 +19,7 @@ use common::{
     image::solid,
     pdf::{write_blank_pdf, write_image_pdf},
 };
-use cover_manager::cover_status::{CoverStatusCache, STANDARD_COVER_SIZES, has_official_cover, pdf_first_image_size};
+use cover_manager::cover_status::{CoverStatusCache, STANDARD_COVER_SIZES, has_cover_like_image, has_official_cover, pdf_first_image_size};
 use serde_json::json;
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -441,6 +441,24 @@ fn test_epub_is_judged_by_cover_metadata() {
     }
 }
 
+#[test]
+fn test_cover_like_image_excludes_only_tall_strips() {
+    let tmp = tempfile::tempdir().unwrap();
+    // 정식 표지 크기가 아니어도 표지 모양이면 참이다. 세로가 가로의 2배 이상이면 웹툰 컷으로 본다.
+    for (size, expected) in [((580, 838), true), ((480, 623), true), ((690, 1379), true), ((690, 1380), false), ((720, 6023), false)] {
+        let path = make_pdf(&tmp.path().join(format!("{}x{}.pdf", size.0, size.1)), Some(size));
+        assert_eq!(has_cover_like_image(&path, "pdf", &LOCK).unwrap(), expected, "size={size:?}");
+    }
+    assert!(!has_cover_like_image(&make_pdf(&tmp.path().join("blank.pdf"), None), "pdf", &LOCK).unwrap());
+    for cover in [false, true] {
+        let path = make_epub(&tmp.path().join(format!("{cover}.epub")), &EpubSpec::cover("3.0", cover));
+        assert_eq!(has_cover_like_image(&path, "epub", &LOCK).unwrap(), cover, "cover={cover}");
+    }
+    assert!(!has_cover_like_image(&tmp.path().join("a.zip"), "zip", &LOCK).unwrap());
+    assert!(has_cover_like_image(&tmp.path().join("missing.pdf"), "pdf", &LOCK).is_err());
+    assert!(has_cover_like_image(&tmp.path().join("missing.epub"), "epub", &LOCK).is_err());
+}
+
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn uncovered_http_uses_real_book_and_comic_managers() {
@@ -483,7 +501,7 @@ async fn uncovered_http_uses_real_book_and_comic_managers() {
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
-async fn covered_latest_comics_http_keeps_only_covered_epub_pdf_representatives_with_fallbacks() {
+async fn covered_latest_comics_http_keeps_cover_like_representatives_with_fallbacks() {
     use backend::api_router::{AppDeps, AuthMode, app_with};
     common::setup_env();
     tokio::task::spawn_blocking(mysql_fixture::mysql_container).await.unwrap();
@@ -508,7 +526,7 @@ async fn covered_latest_comics_http_keeps_only_covered_epub_pdf_representatives_
     let covered = make(1, "covered.pdf", Some((480, 623)));
     let fallback = make(2, "covered-2.pdf", Some((690, 1600)));
     let plain = make(3, "plain.pdf", Some((690, 1600)));
-    // 판정상 표지가 있다고 나오지만 서버가 표지를 그릴 수 없는 포맷은 뺀다.
+    // 서버가 표지를 그릴 수 없는 포맷은 뺀다.
     let archive = make(4, "archive.zip", None);
     let pages = Arc::new(Mutex::new(VecDeque::from([CoverPage {
         items: vec![(plain, "작품 나".into()), (archive, String::new()), (covered, "작품 가".into())],
