@@ -3,7 +3,7 @@ import { Link, useOutletContext } from "react-router-dom";
 import PropTypes from "prop-types";
 
 import { rawJsonGetReq } from "./Common.js";
-import { CoverThumb } from "./CoverGrid.jsx";
+import { CoverThumb, CoverTitle } from "./CoverGrid.jsx";
 
 // vite define이 박는 빌드 ID(__APP_BUILD_ID__, 이미지 태그와 같은 값)를 보여
 // 각 브라우저가 실제로 최신 배포를 받았는지 확인할 수 있게 한다.
@@ -40,6 +40,7 @@ function CoverShelf({ title, testId, books }) {
                                 <div className="cover-grid-cover">
                                     <CoverThumb book={book} apiPrefix={type.apiPrefix} />
                                 </div>
+                                <CoverTitle book={book} />
                             </Link>
                         </div>
                     );

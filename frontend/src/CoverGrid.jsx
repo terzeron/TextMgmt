@@ -92,6 +92,23 @@ function coverSource(book, apiPrefix) {
     : null;
 }
 
+// 작품 디렉터리 이름(display_title)을 우선하고, 앞의 "번호 [작가]" 접두어는 떼어 보여 준다.
+function coverDisplayTitle(book) {
+  const filename =
+    (book.file_path || "").split("/").pop() || book.title || "Unknown";
+  const rawTitle = book.display_title || book.title || filename;
+  return rawTitle.replace(/^(?:\d+\s+)?\[[^\]]+\]\s+/, "") || rawTitle;
+}
+
+/** 표지 아래 작품명. 커버 카드와 같은 규칙으로 제목을 정리한다. */
+export function CoverTitle({ book }) {
+  return <div className="cover-grid-title">{coverDisplayTitle(book)}</div>;
+}
+
+CoverTitle.propTypes = {
+  book: PropTypes.object.isRequired,
+};
+
 /** 책 한 권의 표지. 카드 밖(첫 화면 최근 조회 등)에서 표지만 그릴 때 쓴다. */
 export function CoverThumb({ book, apiPrefix }) {
   const src = coverSource(book, apiPrefix);
@@ -115,10 +132,7 @@ function CoverCard({ book, apiPrefix, viewBasePath }) {
   ];
   const shown = candidates[Math.min(candidateIndex, candidates.length - 1)];
   const hasNextCandidate = candidateIndex < candidates.length - 1;
-  const filename =
-    (book.file_path || "").split("/").pop() || book.title || "Unknown";
-  const rawTitle = book.display_title || book.title || filename;
-  const displayTitle = rawTitle.replace(/^(?:\d+\s+)?\[[^\]]+\]\s+/, "") || rawTitle;
+  const displayTitle = coverDisplayTitle(book);
   const category = shown.category || "_root";
   const fileType = shown.file_type || "";
   const coverSrc = coverSource(shown, apiPrefix);

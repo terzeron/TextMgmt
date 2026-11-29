@@ -126,7 +126,10 @@ describe("Home", () => {
       expect(section.className).not.toContain("text-center");
       expect(bookLink.querySelector(".cover-grid-cover")).not.toBeNull();
       // 서버가 표지를 만들 수 없는 포맷은 포맷명 박스로 그린다
-      expect(comicLink.textContent).toBe("ZIP");
+      expect(comicLink.querySelector(".cover-grid-placeholder").textContent).toBe("ZIP");
+      // 표지 아래에 작품명을 적는다
+      expect(bookLink.querySelector(".cover-grid-cover + .cover-grid-title").textContent).toBe("책 제목");
+      expect(comicLink.querySelector(".cover-grid-title").textContent).toBe("만화 제목");
     });
 
     it("한 유형만 있으면 그 유형만 보여 준다", async () => {
@@ -142,12 +145,14 @@ describe("Home", () => {
       outletContext.role = "admin";
       responses[RECENT_URL] = { status: "success", result: { book: novel, comic: null } };
       responses[LATEST_BOOK_URL] = { status: "success", result: [{ book_id: 11, title: "새 책", category: "IT", file_type: "pdf" }] };
-      responses[LATEST_COMIC_URL] = { status: "success", result: [{ book_id: 21, title: "새 만화 1권", category: "웹툰/작품", file_type: "epub" }] };
+      responses[LATEST_COMIC_URL] = { status: "success", result: [{ book_id: 21, title: "새 만화 1권", display_title: "01 [작가] 작품", category: "웹툰/작품", file_type: "epub" }] };
       renderHome();
 
       const latest = await screen.findByTestId("latest-registered");
       expect(within(latest).getByRole("heading", { level: 2, name: "최신 등록" })).toBeDefined();
       expect(within(latest).getByRole("link", { name: "새 책" }).getAttribute("href")).toBe("/book-view/11?category=IT");
+      // 만화는 작품 디렉터리 이름(display_title)을 쓰고 "번호 [작가]" 접두어를 뗀다
+      expect(within(latest).getByTestId("latest-registered-comic").querySelector(".cover-grid-title").textContent).toBe("작품");
       expect(within(latest).getByRole("link", { name: "새 만화 1권" }).getAttribute("href")).toBe("/comics-view/21?category=%EC%9B%B9%ED%88%B0%2F%EC%9E%91%ED%92%88");
       const recent = screen.getByTestId("recent-view");
       expect(recent.compareDocumentPosition(latest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
