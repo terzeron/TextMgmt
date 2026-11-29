@@ -16,7 +16,7 @@ use super::request_extractors::{ApiQuery, RequireAdmin, RequireAuth};
 use super::route_registry::Routes;
 use auth_manager::auth_service::Claims;
 use auth_manager::category_access_checker::is_hidden_category;
-use book_manager::book_metadata::{BookLookupError, BookView};
+use book_manager::book_metadata::BookLookupError;
 use db::view_history_store::MAX_RECENT_VIEWS;
 
 pub(super) fn routes() -> Routes {
@@ -87,7 +87,8 @@ async fn latest_view(State(deps): State<Arc<AppDeps>>, RequireAuth(payload): Req
 }
 
 /// 한 유형의 최근 조회 책. 보여 줄 수 없으면 `None`이다.
-async fn latest_of(deps: &AppDeps, payload: &Claims, content_type: &str) -> ApiResult<Option<BookView>> {
+/// 만화가 작품 디렉터리 안에 있으면 표지는 작품 대표 권(`cover`), 제목은 작품명(`display_title`)으로 싣는다. 링크 대상은 마지막에 본 권 그대로다.
+async fn latest_of(deps: &AppDeps, payload: &Claims, content_type: &str) -> ApiResult<Option<Value>> {
     let book_id = match deps.view_history().map_err(|e| e.to_string()).and_then(|store| store.latest_view(&payload.email, content_type).map_err(|e| e.to_string())) {
         Ok(Some(book_id)) => book_id,
         Ok(None) => return Ok(None),
@@ -106,8 +107,21 @@ async fn latest_of(deps: &AppDeps, payload: &Claims, content_type: &str) -> ApiR
             return Err(ApiError::unavailable());
         }
     };
-    if is_hidden_category(&book.category, &hidden_categories(deps, payload, comics)?) {
+    let hidden = hidden_categories(deps, payload, comics)?;
+    if is_hidden_category(&book.category, &hidden) {
         return Ok(None);
     }
-    Ok(Some(book_view(&book, manager.as_ref())))
+    let mut view = json!(book_view(&book, manager.as_ref()));
+    if comics {
+        match manager.get_work_cover(&book.category, &hidden).await {
+            Ok(Some((cover, work_name))) => {
+                view["cover"] = json!(book_view(&cover, manager.as_ref()));
+                view["display_title"] = json!(work_name);
+            }
+            Ok(None) => {}
+            // 작품 표지를 못 찾아도 마지막에 본 권의 표지로 보여 준다.
+            Err(e) => log::warn!("최근 조회 만화의 작품 표지를 찾지 못했다: book_id={book_id}, {e}"),
+        }
+    }
+    Ok(Some(view))
 }

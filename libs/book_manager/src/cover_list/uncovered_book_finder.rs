@@ -60,19 +60,39 @@ impl BookManagerDeps {
     }
 }
 
-fn flags(books: &[Book]) -> Vec<bool> {
+/// 권마다 정식 표지가 있는지. 판정하지 못하면 `None`이다.
+fn cover_flags(books: &[Book]) -> Vec<Option<bool>> {
     static LOCK: Mutex<()> = Mutex::new(());
     let cache = CoverStatusCache::new();
     books
         .iter()
         .map(|book| match cache.get_or_compute(&book.file_path, &|| has_official_cover(&book.file_path, &book.file_type, &LOCK)) {
-            Ok(covered) => !covered,
+            Ok(covered) => Some(covered),
             Err(error) => {
                 log::warn!("Cover status failed for {}: {error}", book.file_path.display());
-                false
+                None
             }
         })
         .collect()
+}
+
+/// 미표지로 볼 권. 판정하지 못한 권은 미표지 목록에 올리지 않는다.
+fn flags(books: &[Book]) -> Vec<bool> {
+    cover_flags(books).into_iter().map(|covered| covered == Some(false)).collect()
+}
+
+/// 표지가 있다고 볼 권. 서버가 표지를 그릴 수 있는 epub·pdf만 대상이고, 판정하지 못한 권은 뺀다.
+fn covered_flags(books: &[Book]) -> Vec<bool> {
+    cover_flags(books).into_iter().zip(books).map(|(covered, book)| covered == Some(true) && matches!(book.file_type.as_str(), "epub" | "pdf")).collect()
+}
+
+/// 스캔이 남길 권.
+#[derive(Clone, Copy)]
+enum ScanKeep {
+    /// 커버 목록에서 정식 표지가 없는 권.
+    Uncovered,
+    /// 최신 만화에서 대표 권에 정식 표지가 있는 작품.
+    CoveredLatestComics,
 }
 
 impl BookManager {
@@ -82,29 +102,57 @@ impl BookManager {
         flags(books)
     }
 
-    pub async fn get_uncovered_books_paged(&self, mut opts: CoverPageOpts) -> Result<CoverPage, String> {
+    pub async fn get_uncovered_books_paged(&self, opts: CoverPageOpts) -> Result<CoverPage, String> {
+        self.scan_cover_pages(opts, ScanKeep::Uncovered).await
+    }
+
+    /// 최신 만화 중 대표 권에 정식 표지가 있는 것만 최신순으로 모은다. 미표지 목록과 같은 시간·페이지 상한을 쓴다.
+    pub async fn get_covered_latest_comic_covers(&self, opts: CoverPageOpts) -> Result<CoverPage, String> {
+        self.scan_cover_pages(opts, ScanKeep::CoveredLatestComics).await
+    }
+
+    async fn scan_cover_pages(&self, mut opts: CoverPageOpts, keep: ScanKeep) -> Result<CoverPage, String> {
         opts.size = opts.size.clamp(1, MAX_CATEGORY_PAGE_SIZE as usize);
         let options = self.ext::<Options>().map(|v| (*v).clone()).unwrap_or_default();
         let start = Instant::now();
         let slots = self.state::<ScanSlots>();
         let _permit = slots.0.acquire().await.expect("private semaphore stays open");
         let mut items = Vec::new();
+        let mut fallbacks = HashMap::new();
         let mut next = None;
         for _ in 0..options.max_pages {
-            let page = match &options.pager {
-                Some(pager) => pager(opts.clone()).await,
-                None => self.get_cover_books_paged(opts.clone()).await,
+            let page = match (&options.pager, keep) {
+                (Some(pager), _) => pager(opts.clone()).await,
+                (None, ScanKeep::Uncovered) => self.get_cover_books_paged(opts.clone()).await,
+                (None, ScanKeep::CoveredLatestComics) => self.get_latest_comic_covers(opts.clone()).await,
             }?;
             let books: Vec<Book> = page.items.iter().map(|(book, _)| book.clone()).collect();
-            let uncovered = tokio::task::spawn_blocking(move || flags(&books)).await.map_err(|error| format!("표지 판정 실패: {error}"))?;
-            items.extend(page.items.into_iter().zip(uncovered).filter_map(|(entry, uncovered)| uncovered.then_some(entry)));
+            let kept = tokio::task::spawn_blocking(move || match keep {
+                ScanKeep::Uncovered => flags(&books),
+                ScanKeep::CoveredLatestComics => covered_flags(&books),
+            })
+            .await
+            .map_err(|error| format!("표지 판정 실패: {error}"))?;
+            let mut page_fallbacks = page.fallbacks;
+            for (entry, kept) in page.items.into_iter().zip(kept) {
+                // 크기를 넘겨도 버리지 않는다. 커서는 이미 이 페이지 뒤로 넘어가서 버리면 다시 못 받는다.
+                if !kept {
+                    continue;
+                }
+                // 미표지 목록은 표지 없는 권을 찾는 화면이라 다른 권 커버로 대체하지 않는다.
+                if matches!(keep, ScanKeep::CoveredLatestComics)
+                    && let Some(others) = page_fallbacks.remove(&entry.0.book_id)
+                {
+                    fallbacks.insert(entry.0.book_id, others);
+                }
+                items.push(entry);
+            }
             next = page.next_cursor;
             if next.as_deref().is_none_or(str::is_empty) || items.len() >= opts.size || start.elapsed().as_secs_f64() > options.budget_seconds {
                 break;
             }
             opts.cursor = next.clone();
         }
-        // 미표지 목록은 표지 없는 권을 찾는 화면이라 다른 권 커버로 대체하지 않는다.
-        Ok(CoverPage { items, total: None, next_cursor: next, fallbacks: HashMap::new() })
+        Ok(CoverPage { items, total: None, next_cursor: next, fallbacks })
     }
 }

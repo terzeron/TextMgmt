@@ -361,6 +361,9 @@ mod test_latest_view {
     struct OneBookManager {
         book: Option<Book>,
         fail: bool,
+        /// `None`이면 작품 표지 조회가 실패한다.
+        work_cover: Option<Option<(Book, String)>>,
+        work_calls: Mutex<Vec<(String, Vec<String>)>>,
     }
 
     #[async_trait]
@@ -374,6 +377,11 @@ mod test_latest_view {
                 return Err(BookLookupError::Failed("es down".into()));
             }
             self.book.clone().filter(|book| book.book_id == id).ok_or(BookLookupError::NotFound(id))
+        }
+
+        async fn get_work_cover(&self, category: &str, exclude_categories: &[String]) -> Result<Option<(Book, String)>, String> {
+            self.work_calls.lock().unwrap().push((category.to_string(), exclude_categories.to_vec()));
+            self.work_cover.clone().ok_or_else(|| "work cover lookup failed".to_string())
         }
     }
 
@@ -406,7 +414,7 @@ mod test_latest_view {
     }
 
     fn manager(book: Option<Book>) -> Arc<dyn BookManagerApi> {
-        Arc::new(OneBookManager { book, fail: false })
+        Arc::new(OneBookManager { book, fail: false, work_cover: Some(None), work_calls: Mutex::new(Vec::new()) })
     }
 
     fn store_with(views: &[(&str, i64)]) -> Arc<FakeStore> {
@@ -440,6 +448,41 @@ mod test_latest_view {
         assert_eq!(body["result"]["comic"]["book_id"], json!(3));
         assert_eq!(body["result"]["comic"]["file_path"], json!("웹툰/b.pdf"));
         assert_eq!(*store.latest_calls.lock().unwrap(), vec!["viewer@test.com book".to_string(), "viewer@test.com comic".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn test_comic_in_a_work_shows_work_cover_and_name_but_links_last_volume() {
+        let comics = Arc::new(OneBookManager {
+            book: Some(book(33, "1_웹툰/작품", "1_웹툰/작품/4권.pdf", "pdf")),
+            fail: false,
+            work_cover: Some(Some((book(30, "1_웹툰/작품", "1_웹툰/작품/1권.epub", "epub"), "작품".into()))),
+            work_calls: Mutex::new(Vec::new()),
+        });
+        let client = client(viewer_payload(), store_with(&[("comic", 33)]), manager(None), comics.clone(), &["숨김"]);
+
+        let comic = client.get("/view-history/latest").await.json()["result"]["comic"].clone();
+
+        assert_eq!(comic["book_id"], json!(33));
+        assert_eq!(comic["file_path"], json!("1_웹툰/작품/4권.pdf"));
+        assert_eq!(comic["display_title"], json!("작품"));
+        assert_eq!(comic["cover"]["book_id"], json!(30));
+        assert_eq!(comic["cover"]["file_path"], json!("1_웹툰/작품/1권.epub"));
+        assert_eq!(*comics.work_calls.lock().unwrap(), vec![("1_웹툰/작품".to_string(), vec!["숨김".to_string()])]);
+    }
+
+    #[tokio::test]
+    async fn test_comic_work_cover_failure_falls_back_to_last_volume_cover() {
+        let comics: Arc<dyn BookManagerApi> =
+            Arc::new(OneBookManager { book: Some(book(33, "1_웹툰/작품", "1_웹툰/작품/4권.pdf", "pdf")), fail: false, work_cover: None, work_calls: Mutex::new(Vec::new()) });
+        let client = client(admin_payload(), store_with(&[("comic", 33)]), manager(None), comics, &[]);
+
+        let resp = client.get("/view-history/latest").await;
+
+        assert_eq!(resp.status, 200);
+        let comic = &resp.json()["result"]["comic"];
+        assert_eq!(comic["book_id"], json!(33));
+        assert!(comic.get("cover").is_none(), "{comic}");
+        assert!(comic.get("display_title").is_none(), "{comic}");
     }
 
     #[tokio::test]
@@ -487,7 +530,7 @@ mod test_latest_view {
 
     #[tokio::test]
     async fn test_book_lookup_failure_returns_503() {
-        let failing: Arc<dyn BookManagerApi> = Arc::new(OneBookManager { book: None, fail: true });
+        let failing: Arc<dyn BookManagerApi> = Arc::new(OneBookManager { book: None, fail: true, work_cover: Some(None), work_calls: Mutex::new(Vec::new()) });
         let client = client(admin_payload(), store_with(&[("book", 7)]), failing, manager(None), &[]);
 
         assert_eq!(client.get("/view-history/latest").await.status, 503);

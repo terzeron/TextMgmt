@@ -100,46 +100,28 @@ function coverDisplayTitle(book) {
   return rawTitle.replace(/^(?:\d+\s+)?\[[^\]]+\]\s+/, "") || rawTitle;
 }
 
-/** 표지 아래 작품명. 커버 카드와 같은 규칙으로 제목을 정리한다. */
-export function CoverTitle({ book }) {
-  return <div className="cover-grid-title">{coverDisplayTitle(book)}</div>;
-}
-
-CoverTitle.propTypes = {
-  book: PropTypes.object.isRequired,
-};
-
-/** 책 한 권의 표지. 카드 밖(첫 화면 최근 조회 등)에서 표지만 그릴 때 쓴다. */
-export function CoverThumb({ book, apiPrefix }) {
-  const src = coverSource(book, apiPrefix);
-  return <CoverImage key={src} src={src} fileType={book.file_type || ""} />;
-}
-
-CoverThumb.propTypes = {
-  book: PropTypes.object.isRequired,
-  apiPrefix: PropTypes.string.isRequired,
-};
-
 /**
  * 커버 카드 한 장. 서버가 준 fallbacks는 같은 작품의 다른 권이다.
  * 대표 권의 커버를 못 받으면 다음 권으로 차례로 넘어가고, 링크도 보이는 권을 연다.
+ * book.cover가 있으면 표지는 그 책(작품 대표 권)으로 그리고 링크는 book을 연다(첫 화면 최근 조회).
  */
-function CoverCard({ book, apiPrefix, viewBasePath }) {
+export function CoverCard({ book, apiPrefix, viewBasePath }) {
   const [candidateIndex, setCandidateIndex] = useState(0);
   const candidates = [
-    book,
+    book.cover || book,
     ...(Array.isArray(book.fallbacks) ? book.fallbacks : []),
   ];
   const shown = candidates[Math.min(candidateIndex, candidates.length - 1)];
   const hasNextCandidate = candidateIndex < candidates.length - 1;
   const displayTitle = coverDisplayTitle(book);
-  const category = shown.category || "_root";
+  const linked = book.cover ? book : shown;
+  const category = linked.category || "_root";
   const fileType = shown.file_type || "";
   const coverSrc = coverSource(shown, apiPrefix);
   return (
     <a
       className="cover-grid-card"
-      href={`${viewBasePath}/${shown.book_id}?category=${encodeURIComponent(category)}`}
+      href={`${viewBasePath}/${linked.book_id}?category=${encodeURIComponent(category)}`}
       target="_blank"
       rel="noopener noreferrer"
       title={displayTitle}

@@ -21,8 +21,8 @@ const rawJsonGetReq = vi.fn((url, resolve, reject) => {
   else if (response) resolve(response);
 });
 const RECENT_URL = "/view-history/latest";
-const LATEST_BOOK_URL = "/latest?limit=1";
-const LATEST_COMIC_URL = "/comics/latest?limit=1";
+const LATEST_BOOK_URL = "/latest?limit=2";
+const LATEST_COMIC_URL = "/comics/latest?limit=2&covered=true";
 
 vi.mock("../src/Common.js", async () => {
   const actual = await vi.importActual("../src/Common.js");
@@ -99,7 +99,16 @@ describe("Home", () => {
         </MemoryRouter>,
       );
     const novel = { book_id: 7, title: "책 제목", category: "소설/한국", file_type: "epub", file_path: "소설/한국/a.epub" };
-    const comic = { book_id: 3, title: "만화 제목", file_type: "zip" };
+    const workCover = { book_id: 30, title: "작품 1권", category: "1_웹툰/작품", file_type: "epub", file_path: "1_웹툰/작품/1권.epub" };
+    const lastEpisode = {
+      book_id: 33,
+      title: "작품 4권",
+      category: "1_웹툰/작품",
+      file_type: "pdf",
+      display_title: "작품",
+      cover: workCover,
+    };
+    const cards = (section) => [...section.querySelectorAll(".cover-grid > a.cover-grid-card")];
 
     it("role 이 없으면 아무것도 요청하지 않는다", () => {
       renderHome();
@@ -108,54 +117,68 @@ describe("Home", () => {
       expect(screen.queryByTestId("latest-registered")).toBeNull();
     });
 
-    it("최근 조회는 책과 만화를 h2 아래에 하나씩 보여 주고 각 보기로 연결한다", async () => {
+    it("최근 조회는 최신 책 탭과 같은 커버 카드로 책과 만화를 하나씩 보여 준다", async () => {
       outletContext.role = "viewer";
-      responses[RECENT_URL] = { status: "success", result: { book: novel, comic } };
+      responses[RECENT_URL] = { status: "success", result: { book: novel, comic: lastEpisode } };
       renderHome();
 
-      const heading = await screen.findByRole("heading", { level: 2, name: "최근 조회" });
-      const section = screen.getByTestId("recent-view");
-      const bookLink = within(screen.getByTestId("recent-view-book")).getByRole("link", { name: "책 제목" });
-      const comicLink = within(screen.getByTestId("recent-view-comic")).getByRole("link", { name: "만화 제목" });
-      expect(bookLink.getAttribute("href")).toBe("/book-view/7?category=%EC%86%8C%EC%84%A4%2F%ED%95%9C%EA%B5%AD");
-      // 카테고리가 없으면 _root 를 쓴다
-      expect(comicLink.getAttribute("href")).toBe("/comics-view/3?category=_root");
-      expect(within(screen.getByTestId("recent-view-book")).getByText("책")).toBeDefined();
-      expect(within(screen.getByTestId("recent-view-comic")).getByText("만화")).toBeDefined();
-      expect(heading.compareDocumentPosition(bookLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(section.className).not.toContain("text-center");
-      expect(bookLink.querySelector(".cover-grid-cover")).not.toBeNull();
+      const section = await screen.findByTestId("recent-view");
+      expect(within(section).getByRole("heading", { level: 2, name: "최근 조회" })).toBeDefined();
+      const [bookCard, comicCard] = cards(section);
+      expect(bookCard.getAttribute("href")).toBe("/book-view/7?category=%EC%86%8C%EC%84%A4%2F%ED%95%9C%EA%B5%AD");
+      expect(bookCard.getAttribute("target")).toBe("_blank");
+      expect(bookCard.querySelector(".cover-grid-title").textContent).toBe("책 제목");
+      // 만화 링크는 마지막에 본 권(33)으로, 표지는 작품 대표 권(30)으로, 제목은 작품명으로 그린다
+      expect(comicCard.getAttribute("href")).toBe("/comics-view/33?category=1_%EC%9B%B9%ED%88%B0%2F%EC%9E%91%ED%92%88");
+      expect(comicCard.querySelector(".cover-grid-title").textContent).toBe("작품");
+      await waitFor(() => expect(comicCard.querySelector("img").getAttribute("src")).toMatch(/\/comics\/cover\/30\?/));
+      await waitFor(() => expect(bookCard.querySelector("img").getAttribute("src")).toMatch(/\/cover\/7\?/));
+    });
+
+    it("작품 표지가 없으면 마지막에 본 권의 표지를 쓰고, 한 유형만 있으면 그 유형만 보여 준다", async () => {
+      outletContext.role = "viewer";
+      responses[RECENT_URL] = { status: "success", result: { book: null, comic: { book_id: 5, title: "단편", file_type: "zip" } } };
+      renderHome();
+
+      const section = await screen.findByTestId("recent-view");
+      const [card, ...rest] = cards(section);
+      expect(rest).toHaveLength(0);
+      expect(card.getAttribute("href")).toBe("/comics-view/5?category=_root");
       // 서버가 표지를 만들 수 없는 포맷은 포맷명 박스로 그린다
-      expect(comicLink.querySelector(".cover-grid-placeholder").textContent).toBe("ZIP");
-      // 표지 아래에 작품명을 적는다
-      expect(bookLink.querySelector(".cover-grid-cover + .cover-grid-title").textContent).toBe("책 제목");
-      expect(comicLink.querySelector(".cover-grid-title").textContent).toBe("만화 제목");
+      expect(card.querySelector(".cover-grid-placeholder").textContent).toBe("ZIP");
     });
 
-    it("한 유형만 있으면 그 유형만 보여 준다", async () => {
-      outletContext.role = "viewer";
-      responses[RECENT_URL] = { status: "success", result: { book: null, comic: { book_id: 5, title: "포맷 모름" } } };
-      renderHome();
-
-      const shown = await screen.findByTestId("recent-view-comic");
-      expect(screen.queryByTestId("recent-view-book")).toBeNull();
-      // file_type 이 없으면 표지 요청 없이 "?" 상자를 그린다
-      expect(shown.querySelector(".cover-grid-placeholder").textContent).toBe("?");
-    });
-
-    it("최신 등록은 최근 조회 아래에 책 1권과 만화 1권을 보여 준다", async () => {
+    it("최신 등록은 최근 조회 아래에 책 2권, 표지 있는 만화 2권을 차례로 보여 준다", async () => {
       outletContext.role = "admin";
       responses[RECENT_URL] = { status: "success", result: { book: novel, comic: null } };
-      responses[LATEST_BOOK_URL] = { status: "success", result: [{ book_id: 11, title: "새 책", category: "IT", file_type: "pdf" }] };
-      responses[LATEST_COMIC_URL] = { status: "success", result: [{ book_id: 21, title: "새 만화 1권", display_title: "01 [작가] 작품", category: "웹툰/작품", file_type: "epub" }] };
+      responses[LATEST_BOOK_URL] = {
+        status: "success",
+        result: [
+          { book_id: 11, title: "새 책 1", category: "IT", file_type: "pdf" },
+          { book_id: 12, title: "새 책 2", category: "IT", file_type: "pdf" },
+          { book_id: 13, title: "넘치는 책", category: "IT", file_type: "pdf" },
+        ],
+      };
+      responses[LATEST_COMIC_URL] = {
+        status: "success",
+        result: [
+          { book_id: 21, title: "새 만화 1권", display_title: "01 [작가] 작품 가", category: "1_웹툰/작품 가", file_type: "epub" },
+          { book_id: 22, title: "다른 만화 1권", display_title: "작품 나", category: "1_웹툰/작품 나", file_type: "epub" },
+        ],
+      };
       renderHome();
 
       const latest = await screen.findByTestId("latest-registered");
+      await waitFor(() => expect(cards(latest)).toHaveLength(4));
       expect(within(latest).getByRole("heading", { level: 2, name: "최신 등록" })).toBeDefined();
-      expect(within(latest).getByRole("link", { name: "새 책" }).getAttribute("href")).toBe("/book-view/11?category=IT");
-      // 만화는 작품 디렉터리 이름(display_title)을 쓰고 "번호 [작가]" 접두어를 뗀다
-      expect(within(latest).getByTestId("latest-registered-comic").querySelector(".cover-grid-title").textContent).toBe("작품");
-      expect(within(latest).getByRole("link", { name: "새 만화 1권" }).getAttribute("href")).toBe("/comics-view/21?category=%EC%9B%B9%ED%88%B0%2F%EC%9E%91%ED%92%88");
+      expect(cards(latest).map((card) => card.getAttribute("href"))).toEqual([
+        "/book-view/11?category=IT",
+        "/book-view/12?category=IT",
+        "/comics-view/21?category=1_%EC%9B%B9%ED%88%B0%2F%EC%9E%91%ED%92%88%20%EA%B0%80",
+        "/comics-view/22?category=1_%EC%9B%B9%ED%88%B0%2F%EC%9E%91%ED%92%88%20%EB%82%98",
+      ]);
+      // 만화는 작품 디렉터리 이름을 쓰고 "번호 [작가]" 접두어를 뗀다
+      expect(cards(latest)[2].querySelector(".cover-grid-title").textContent).toBe("작품 가");
       const recent = screen.getByTestId("recent-view");
       expect(recent.compareDocumentPosition(latest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
@@ -176,7 +199,7 @@ describe("Home", () => {
       outletContext.role = "viewer";
       responses[RECENT_URL] = new Error("503");
       responses[LATEST_BOOK_URL] = new Error("503");
-      responses[LATEST_COMIC_URL] = { status: "failure", result: [comic] };
+      responses[LATEST_COMIC_URL] = { status: "failure", result: [lastEpisode] };
       renderHome();
       await waitFor(() => expect(rawJsonGetReq).toHaveBeenCalledTimes(3));
       expect(screen.queryByTestId("recent-view")).toBeNull();

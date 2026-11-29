@@ -222,6 +222,16 @@ pub trait BookManagerApi: Send + Sync {
         Err(UNIMPLEMENTED.to_string())
     }
 
+    /// 최신 만화 중 대표 권에 정식 표지가 있는 것만 모은 한 페이지.
+    async fn get_covered_latest_comic_covers(&self, _size: i64, _cursor: &str, _exclude_categories: Option<&[String]>) -> Result<CoverPage, String> {
+        Err(UNIMPLEMENTED.to_string())
+    }
+
+    /// 카테고리가 속한 작품 디렉터리의 대표 권과 작품명.
+    async fn get_work_cover(&self, _category: &str, _exclude_categories: &[String]) -> Result<Option<(Book, String)>, String> {
+        Err(UNIMPLEMENTED.to_string())
+    }
+
     fn get_category_mismatches(&self, _force_refresh: bool) -> Result<MismatchSummary, String> {
         Err(UNIMPLEMENTED.to_string())
     }

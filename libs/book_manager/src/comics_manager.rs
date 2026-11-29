@@ -305,6 +305,14 @@ impl BookManagerApi for ComicsManager {
         BookManagerApi::get_latest_comic_covers(&self.inner, size, cursor, exclude_categories).await
     }
 
+    async fn get_covered_latest_comic_covers(&self, size: i64, cursor: &str, exclude_categories: Option<&[String]>) -> Result<CoverPage, String> {
+        BookManagerApi::get_covered_latest_comic_covers(&self.inner, size, cursor, exclude_categories).await
+    }
+
+    async fn get_work_cover(&self, category: &str, exclude_categories: &[String]) -> Result<Option<(Book, String)>, String> {
+        BookManagerApi::get_work_cover(&self.inner, category, exclude_categories).await
+    }
+
     async fn get_cover_books_paged(&self, category: &str, size: i64, cursor: &str, exclude_categories: Option<&[String]>) -> Result<CoverPage, String> {
         BookManagerApi::get_cover_books_paged(&self.inner, category, size, cursor, exclude_categories).await
     }
