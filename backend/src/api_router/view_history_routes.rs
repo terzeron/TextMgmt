@@ -10,19 +10,21 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::app_deps::AppDeps;
-use super::book_routes::parse_book_id;
+use super::book_routes::{book_view, hidden_categories, manager_for, parse_book_id};
 use super::error_responses::{ApiError, ApiResult, RequestValidationError};
 use super::request_extractors::{ApiQuery, RequireAdmin, RequireAuth};
 use super::route_registry::Routes;
 use auth_manager::auth_service::Claims;
+use auth_manager::category_access_checker::is_hidden_category;
+use book_manager::book_metadata::BookLookupError;
 use db::view_history_store::MAX_RECENT_VIEWS;
 
 pub(super) fn routes() -> Routes {
-    Routes::new().post("/books/view-history/{book_id}", &["require_auth"], record_book_view).post("/comics/view-history/{book_id}", &["require_auth"], record_comic_view).get(
-        "/view-history",
-        &["require_admin"],
-        list_view_history,
-    )
+    Routes::new()
+        .post("/books/view-history/{book_id}", &["require_auth"], record_book_view)
+        .post("/comics/view-history/{book_id}", &["require_auth"], record_comic_view)
+        .get("/view-history", &["require_admin"], list_view_history)
+        .get("/view-history/latest", &["require_auth"], latest_view)
 }
 
 /// `book_id` 경로 값 검증. 정수가 아니면 422다.
@@ -74,4 +76,52 @@ async fn list_view_history(State(deps): State<Arc<AppDeps>>, RequireAdmin(_): Re
             Err(ApiError::unavailable())
         }
     }
+}
+
+/// 로그인한 사용자가 마지막으로 연 책 1권과 만화 1권을 표지 표시용 책 정보와 함께 돌려준다.
+/// 유형마다 이력이 없거나, 책이 사라졌거나, viewer가 더는 볼 수 없는 카테고리면 그 유형은 null이다.
+async fn latest_view(State(deps): State<Arc<AppDeps>>, RequireAuth(payload): RequireAuth) -> ApiResult<Json<Value>> {
+    let book = latest_of(&deps, &payload, "book").await?;
+    let comic = latest_of(&deps, &payload, "comic").await?;
+    Ok(Json(json!({"status": "success", "result": {"book": book, "comic": comic}})))
+}
+
+/// 한 유형의 최근 조회 책. 보여 줄 수 없으면 `None`이다.
+/// 만화가 작품 디렉터리 안에 있으면 표지는 작품 대표 권(`cover`), 제목은 작품명(`display_title`)으로 싣는다. 링크 대상은 마지막에 본 권 그대로다.
+async fn latest_of(deps: &AppDeps, payload: &Claims, content_type: &str) -> ApiResult<Option<Value>> {
+    let book_id = match deps.view_history().map_err(|e| e.to_string()).and_then(|store| store.latest_view(&payload.email, content_type).map_err(|e| e.to_string())) {
+        Ok(Some(book_id)) => book_id,
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            log::error!("view_history_store.latest_view() failed: {e}");
+            return Err(ApiError::unavailable());
+        }
+    };
+    let comics = content_type == "comic";
+    let manager = manager_for(deps, comics)?;
+    let book = match manager.get_book(book_id).await {
+        Ok(book) => book,
+        Err(BookLookupError::NotFound(_)) => return Ok(None),
+        Err(e) => {
+            log::warn!("최근 조회 책을 찾지 못했다: content_type={content_type}, book_id={book_id}, {e}");
+            return Err(ApiError::unavailable());
+        }
+    };
+    let hidden = hidden_categories(deps, payload, comics)?;
+    if is_hidden_category(&book.category, &hidden) {
+        return Ok(None);
+    }
+    let mut view = json!(book_view(&book, manager.as_ref()));
+    if comics {
+        match manager.get_work_cover(&book.category, &hidden).await {
+            Ok(Some((cover, work_name))) => {
+                view["cover"] = json!(book_view(&cover, manager.as_ref()));
+                view["display_title"] = json!(work_name);
+            }
+            Ok(None) => {}
+            // 작품 표지를 못 찾아도 마지막에 본 권의 표지로 보여 준다.
+            Err(e) => log::warn!("최근 조회 만화의 작품 표지를 찾지 못했다: book_id={book_id}, {e}"),
+        }
+    }
+    Ok(Some(view))
 }

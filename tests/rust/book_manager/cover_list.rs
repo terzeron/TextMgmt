@@ -464,6 +464,33 @@ mod cover_member_lookup {
     }
 
     #[tokio::test]
+    async fn test_get_work_cover_returns_the_first_installment_and_work_name() {
+        let tmp = TempDir::new().unwrap();
+        let (files, reps, stats) = latest_fixture();
+        let (es, calls) = fake_cover_es(&stats, &files, &reps);
+        let manager = make_manager(tmp.path(), es);
+
+        let (book, name) = manager.get_work_cover(&format!("{WORK}/외전"), &strings(&["hidden"])).await.unwrap().expect("작품 대표 권");
+
+        assert_eq!((book.title.as_str(), name.as_str()), ("곤륜마협 1화", "곤륜마협"));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.reps[0].keys, strings(&[WORK]));
+        assert_eq!(calls.reps[0].exclude, strings(&["hidden"]));
+    }
+
+    #[tokio::test]
+    async fn test_get_work_cover_is_none_outside_a_work_or_without_volumes() {
+        let tmp = TempDir::new().unwrap();
+        let (files, reps, stats) = latest_fixture();
+        let (es, calls) = fake_cover_es(&stats, &files, &reps);
+        let manager = make_manager(tmp.path(), es);
+
+        assert!(manager.get_work_cover("1_웹툰", &[]).await.unwrap().is_none());
+        assert!(calls.lock().unwrap().reps.is_empty(), "작품 디렉터리가 아니면 ES를 부르지 않는다");
+        assert!(manager.get_work_cover("1_웹툰/없는 작품", &[]).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn test_get_cover_books_paged_rejects_malformed_es_book() {
         let tmp = TempDir::new().unwrap();
         let mut doc = make_doc("A/bad.epub", "epub");
@@ -1260,6 +1287,14 @@ mod cover_failures {
         let manager = make_dyn_manager(tmp.path(), Arc::new(FailingCoverEs { fail_files: true }));
         let error = manager.get_cover_books_paged(page_a()).await.expect_err("파일 조회 실패는 오류다");
         assert!(error.contains("files down"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn test_get_work_cover_reports_a_representative_search_failure() {
+        let tmp = tmp_dir();
+        let manager = make_dyn_manager(tmp.path(), Arc::new(FailingCoverEs { fail_files: false }));
+        let error = manager.get_work_cover("1_웹툰/작품", &[]).await.expect_err("대표 조회 실패는 오류다");
+        assert!(error.contains("reps down"), "{error}");
     }
 
     #[tokio::test]

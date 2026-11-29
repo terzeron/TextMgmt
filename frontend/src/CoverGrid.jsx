@@ -92,29 +92,36 @@ function coverSource(book, apiPrefix) {
     : null;
 }
 
+// 작품 디렉터리 이름(display_title)을 우선하고, 앞의 "번호 [작가]" 접두어는 떼어 보여 준다.
+function coverDisplayTitle(book) {
+  const filename =
+    (book.file_path || "").split("/").pop() || book.title || "Unknown";
+  const rawTitle = book.display_title || book.title || filename;
+  return rawTitle.replace(/^(?:\d+\s+)?\[[^\]]+\]\s+/, "") || rawTitle;
+}
+
 /**
  * 커버 카드 한 장. 서버가 준 fallbacks는 같은 작품의 다른 권이다.
  * 대표 권의 커버를 못 받으면 다음 권으로 차례로 넘어가고, 링크도 보이는 권을 연다.
+ * book.cover가 있으면 표지는 그 책(작품 대표 권)으로 그리고 링크는 book을 연다(첫 화면 최근 조회).
  */
-function CoverCard({ book, apiPrefix, viewBasePath }) {
+export function CoverCard({ book, apiPrefix, viewBasePath }) {
   const [candidateIndex, setCandidateIndex] = useState(0);
   const candidates = [
-    book,
+    book.cover || book,
     ...(Array.isArray(book.fallbacks) ? book.fallbacks : []),
   ];
   const shown = candidates[Math.min(candidateIndex, candidates.length - 1)];
   const hasNextCandidate = candidateIndex < candidates.length - 1;
-  const filename =
-    (book.file_path || "").split("/").pop() || book.title || "Unknown";
-  const rawTitle = book.display_title || book.title || filename;
-  const displayTitle = rawTitle.replace(/^(?:\d+\s+)?\[[^\]]+\]\s+/, "") || rawTitle;
-  const category = shown.category || "_root";
+  const displayTitle = coverDisplayTitle(book);
+  const linked = book.cover ? book : shown;
+  const category = linked.category || "_root";
   const fileType = shown.file_type || "";
   const coverSrc = coverSource(shown, apiPrefix);
   return (
     <a
       className="cover-grid-card"
-      href={`${viewBasePath}/${shown.book_id}?category=${encodeURIComponent(category)}`}
+      href={`${viewBasePath}/${linked.book_id}?category=${encodeURIComponent(category)}`}
       target="_blank"
       rel="noopener noreferrer"
       title={displayTitle}

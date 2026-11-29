@@ -292,6 +292,8 @@ mod api_adapter {
         let _ = BookManagerApi::search_similar_books_paged(&manager, -1, 1, 0).await;
         let _ = BookManagerApi::get_cover_books_paged(&manager, "missing", 1, "", Some(&exclusions)).await;
         let _ = BookManagerApi::get_uncovered_books_paged(&manager, "missing", 1, "", Some(&exclusions)).await;
+        let _ = BookManagerApi::get_covered_latest_comic_covers(&manager, 1, "", Some(&exclusions)).await;
+        let _ = BookManagerApi::get_work_cover(&manager, "missing", &exclusions).await;
         let _ = BookManagerApi::get_category_mismatches(&manager, false);
         let _ = BookManagerApi::get_category_mismatch_details(&manager, "missing");
         let _ = BookManagerApi::set_epub_cover(&manager, -1, None, None).await;

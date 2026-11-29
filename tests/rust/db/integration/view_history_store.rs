@@ -442,6 +442,50 @@ fn test_long_title_is_stored() {
 }
 
 #[test]
+fn test_latest_view_picks_most_recent_per_type_for_one_user() {
+    let (store, _guard) = fixture();
+    let store = store.with_clock(Arc::new(StepClock(Mutex::new(1_000.0))));
+    store.record_view("a@example.com", "book", 1, "책 1", "소설").unwrap();
+    store.record_view("a@example.com", "book", 4, "책 4", "소설").unwrap();
+    store.record_view("a@example.com", "comic", 2, "만화", "웹툰").unwrap();
+    store.record_view("b@example.com", "book", 3, "남의 책", "소설").unwrap();
+
+    assert_eq!(store.latest_view("a@example.com", "book").unwrap(), Some(4));
+    assert_eq!(store.latest_view("a@example.com", "comic").unwrap(), Some(2));
+
+    store.record_view("a@example.com", "book", 1, "책 1", "소설").unwrap();
+    assert_eq!(store.latest_view("a@example.com", "book").unwrap(), Some(1));
+    assert_eq!(store.latest_view("b@example.com", "comic").unwrap(), None);
+}
+
+#[test]
+fn test_latest_view_rejects_unknown_content_type() {
+    let (store, _guard) = fixture();
+    assert!(matches!(store.latest_view("a@example.com", "movie"), Err(ViewHistoryError::InvalidInput(_))));
+}
+
+#[test]
+fn test_latest_view_is_none_without_history() {
+    let (store, _guard) = fixture();
+    assert_eq!(store.latest_view("nobody@example.com", "book").unwrap(), None);
+}
+
+/// 부를 때마다 1초씩 흐르는 시계. 같은 초에 기록한 이력의 순서를 고정한다.
+struct StepClock(Mutex<f64>);
+
+impl sysdeps::Clock for StepClock {
+    fn now(&self) -> f64 {
+        let mut now = self.0.lock().unwrap();
+        *now += 1.0;
+        *now
+    }
+    fn monotonic(&self) -> f64 {
+        *self.0.lock().unwrap()
+    }
+    fn sleep(&self, _seconds: f64) {}
+}
+
+#[test]
 fn test_factory_returns_store() {
     mysql_fixture::mysql_container();
     let _guard = mysql_fixture::db_lock();

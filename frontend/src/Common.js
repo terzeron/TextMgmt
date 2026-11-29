@@ -466,8 +466,10 @@ export const externalJsonGetReq = (url, resolve, reject, final) => {
 // 호출자가 이 차이를 몰라도 되게 여기서 흡수한다.
 //
 // fire-and-forget: 이력 기록이 실패해도 열람을 막지 않는다.
+// bookId는 URL에서 온 값일 수 있다. "../" 같은 값이 경로를 바꿔 인증된 POST를 다른 API로 보내지 않게
+// 양의 정수만 받는다.
 export function recordBookView(apiPrefix, bookId) {
-  if (!bookId) return Promise.resolve(false);
+  if (!/^[1-9]\d*$/.test(String(bookId ?? ""))) return Promise.resolve(false);
   const path = apiPrefix
     ? `${apiPrefix}/view-history/${bookId}`
     : `/books/view-history/${bookId}`;

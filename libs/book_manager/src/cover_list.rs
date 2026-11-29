@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use super::{BookManager, BookResponse, MAX_CATEGORY_PAGE_SIZE};
 use book_model::book_metadata::Book;
-use cover_browse::{CoverEntry, CoverGroup, CoverStats, MISSING_TIME, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, rank_candidates};
+use cover_browse::{CoverEntry, CoverGroup, CoverStats, MISSING_TIME, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, rank_candidates, work_directory};
 use search_manager::{CoverFileHits, decode_category_cursor, encode_category_cursor};
 pub use uncovered_book_finder::{CoverBooksPager, CoverPage};
 
@@ -184,6 +184,15 @@ impl BookManager {
     pub async fn get_latest_comic_covers(&self, opts: CoverPageOpts) -> Result<CoverPage, String> {
         log::debug!("# get_latest_comic_covers(size={}, cursor={:?}, exclude_categories={:?})", opts.size, opts.cursor, opts.exclude_categories);
         self.cover_page(opts, plan_latest_works).await
+    }
+
+    /// 카테고리가 속한 작품 디렉터리(`숫자_이름/작품`)의 대표 권과 작품명. 작품 디렉터리가 아니거나 권이 없으면 `None`이다.
+    /// 대표 권은 최신 만화 목록과 같은 규칙(1권 우선)으로 고른다.
+    pub async fn get_work_cover(&self, category: &str, exclude_categories: &[String]) -> Result<Option<(Book, String)>, String> {
+        let Some((key, name)) = work_directory(category) else { return Ok(None) };
+        let (keys, excluded) = (vec![key.clone()], exclude_categories.to_vec());
+        let representatives = self.blocking(move |es| es.search_group_representatives(&keys, &excluded)).await.map_err(|e| e.to_string())?;
+        Ok(self.group_cover_books(representatives.get(&key).map_or(&[][..], Vec::as_slice))?.map(|(book, _)| (book, name)))
     }
 
     /// 계획(`plan`)이 나눈 작품 묶음과 개별 파일을 최신순으로 합쳐 한 페이지를 만든다.

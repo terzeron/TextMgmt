@@ -176,6 +176,15 @@ impl BookManagerApi for BookManager {
         BookManager::get_latest_comic_covers(self, opts).await
     }
 
+    async fn get_covered_latest_comic_covers(&self, size: i64, cursor: &str, exclude_categories: Option<&[String]>) -> Result<CoverPage, String> {
+        let opts = CoverPageOpts { category: None, size: size.max(0) as usize, cursor: Some(cursor.to_string()), exclude_categories: exclude_categories.map(<[String]>::to_vec).unwrap_or_default() };
+        BookManager::get_covered_latest_comic_covers(self, opts).await
+    }
+
+    async fn get_work_cover(&self, category: &str, exclude_categories: &[String]) -> Result<Option<(Book, String)>, String> {
+        BookManager::get_work_cover(self, category, exclude_categories).await
+    }
+
     async fn get_cover_books_paged(&self, category: &str, size: i64, cursor: &str, exclude_categories: Option<&[String]>) -> Result<CoverPage, String> {
         let opts = CoverPageOpts {
             category: Some(category.to_string()),

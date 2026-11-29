@@ -19,7 +19,7 @@ use common::{
     image::solid,
     pdf::{write_blank_pdf, write_image_pdf},
 };
-use cover_manager::cover_status::{CoverStatusCache, STANDARD_COVER_SIZES, has_official_cover, pdf_first_image_size};
+use cover_manager::cover_status::{CoverStatusCache, STANDARD_COVER_SIZES, has_cover_like_image, has_official_cover, pdf_first_image_size};
 use serde_json::json;
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -441,6 +441,24 @@ fn test_epub_is_judged_by_cover_metadata() {
     }
 }
 
+#[test]
+fn test_cover_like_image_excludes_only_tall_strips() {
+    let tmp = tempfile::tempdir().unwrap();
+    // 정식 표지 크기가 아니어도 표지 모양이면 참이다. 세로가 가로의 2배 이상이면 웹툰 컷으로 본다.
+    for (size, expected) in [((580, 838), true), ((480, 623), true), ((690, 1379), true), ((690, 1380), false), ((720, 6023), false)] {
+        let path = make_pdf(&tmp.path().join(format!("{}x{}.pdf", size.0, size.1)), Some(size));
+        assert_eq!(has_cover_like_image(&path, "pdf", &LOCK).unwrap(), expected, "size={size:?}");
+    }
+    assert!(!has_cover_like_image(&make_pdf(&tmp.path().join("blank.pdf"), None), "pdf", &LOCK).unwrap());
+    for cover in [false, true] {
+        let path = make_epub(&tmp.path().join(format!("{cover}.epub")), &EpubSpec::cover("3.0", cover));
+        assert_eq!(has_cover_like_image(&path, "epub", &LOCK).unwrap(), cover, "cover={cover}");
+    }
+    assert!(!has_cover_like_image(&tmp.path().join("a.zip"), "zip", &LOCK).unwrap());
+    assert!(has_cover_like_image(&tmp.path().join("missing.pdf"), "pdf", &LOCK).is_err());
+    assert!(has_cover_like_image(&tmp.path().join("missing.epub"), "epub", &LOCK).is_err());
+}
+
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn uncovered_http_uses_real_book_and_comic_managers() {
@@ -479,6 +497,86 @@ async fn uncovered_http_uses_real_book_and_comic_managers() {
         assert_eq!(body["result"][0]["display_title"], "작품 제목");
         assert_eq!(body["next_cursor"], serde_json::Value::Null);
     }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn covered_latest_comics_http_keeps_cover_like_representatives_with_fallbacks() {
+    use backend::api_router::{AppDeps, AuthMode, app_with};
+    common::setup_env();
+    tokio::task::spawn_blocking(mysql_fixture::mysql_container).await.unwrap();
+    let _db_guard = mysql_fixture::db_lock();
+    let book_root = CoverBook::path_prefix();
+    let tmp = tempfile::tempdir_in(&book_root).unwrap();
+    let make = |id: i64, name: &str, size: Option<(u32, u32)>| {
+        let path = tmp.path().join(name);
+        let file_type = match size {
+            Some(size) => {
+                make_pdf(&path, Some(size));
+                "pdf"
+            }
+            None => {
+                std::fs::write(&path, b"zip").unwrap();
+                "zip"
+            }
+        };
+        let relative = path.strip_prefix(&book_root).unwrap();
+        CoverBook::new(id, &json!({"category":"", "title":name, "author":"", "file_path":relative, "file_type":file_type, "file_size":0, "updated_time":"2026-01-01T00:00:00"}), 0.0)
+    };
+    let covered = make(1, "covered.pdf", Some((480, 623)));
+    let fallback = make(2, "covered-2.pdf", Some((690, 1600)));
+    let plain = make(3, "plain.pdf", Some((690, 1600)));
+    // 서버가 표지를 그릴 수 없는 포맷은 뺀다.
+    let archive = make(4, "archive.zip", None);
+    let pages = Arc::new(Mutex::new(VecDeque::from([CoverPage {
+        items: vec![(plain, "작품 나".into()), (archive, String::new()), (covered, "작품 가".into())],
+        total: Some(3),
+        next_cursor: None,
+        fallbacks: [(1, vec![fallback]), (3, vec![make(5, "plain-2.pdf", Some((480, 623)))])].into(),
+    }])));
+    let pager: CoverBooksPager = Arc::new(move |_opts: CoverPageOpts| {
+        let page = pages.lock().unwrap().pop_front().expect("스크립트한 페이지를 모두 썼다");
+        Box::pin(async move { Ok(page) })
+    });
+    let managers = deps(&book_root).with_cover_books_pager(pager);
+    let deps = AppDeps::new(AuthMode::Fixed(Claims::with_role("admin"))).with_comics_manager(Arc::new(book_manager::comics_manager::ComicsManager::with_deps(managers)));
+    let client = common::TestClient::with_app(app_with(deps));
+
+    let response = client.get("/comics/latest?covered=true&limit=2").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let body = response.json();
+    let result = body["result"].as_array().unwrap();
+    assert_eq!(result.len(), 1, "{body}");
+    assert_eq!(result[0]["title"], "covered.pdf");
+    assert_eq!(result[0]["display_title"], "작품 가");
+    assert_eq!(result[0]["fallbacks"][0]["book_id"], 2);
+    assert_eq!(body["next_cursor"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn covered_latest_comics_scan_real_latest_page_and_skip_unjudgeable_volumes() {
+    mysql_fixture::mysql_container();
+    let _db_guard = mysql_fixture::db_lock();
+    common::setup_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = |path: &str, category: &str| json!({"category":category, "title":path, "author":"", "file_path":path, "file_type":"pdf", "file_size":0, "updated_time":"2026-01-01T00:00:00"});
+    std::fs::create_dir_all(tmp.path().join("1_웹툰/가")).unwrap();
+    make_pdf(&tmp.path().join("1_웹툰/가/가 1화.pdf"), Some((480, 623)));
+    let es = FakeEsManager::new();
+    es.with(|s| {
+        s.cover_stats = [("1_웹툰/가".to_string(), (1, 100.0, 0.0)), ("1_웹툰/나".to_string(), (1, 200.0, 0.0))].into();
+        // 작품 나의 대표 권은 파일이 없어 판정할 수 없다. 표지 있는 목록에 올리지 않는다.
+        s.group_representatives =
+            [("1_웹툰/가".to_string(), vec![(10, doc("1_웹툰/가/가 1화.pdf", "1_웹툰/가"))]), ("1_웹툰/나".to_string(), vec![(20, doc("1_웹툰/나/나 1화.pdf", "1_웹툰/나"))])].into();
+    });
+    let manager = BookManager::with_deps(BookManagerDeps::new(tmp.path().to_path_buf(), es));
+
+    let page = manager.get_covered_latest_comic_covers(opts(Some(5), None)).await.unwrap();
+
+    assert_eq!(page.items.iter().map(|(book, name)| (book.book_id, name.as_str())).collect::<Vec<_>>(), vec![(10, "가")]);
+    assert_eq!(page.total, None);
 }
 
 struct BrowseManager(Mutex<Vec<serde_json::Value>>);
