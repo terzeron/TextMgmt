@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::sleep;
 use std::time::Duration;
 
-use db::view_history_store::{MAX_RECENT_VIEWS, ViewHistoryError, ViewHistoryStore, create_view_history_store};
+use db::view_history_store::{LatestView, MAX_RECENT_VIEWS, ViewHistoryError, ViewHistoryStore, create_view_history_store};
 use db::{ConnectionProvider, DbConnection, DbError, DbValue, Row};
 use log::Level;
 use log_capture::LogCapture;
@@ -439,6 +439,41 @@ fn test_long_title_is_stored() {
     store.record_view("a@example.com", "book", 1, &long_title, "").unwrap();
 
     assert_eq!(list(&store)["users"][0]["book"][0]["title"], json!(long_title));
+}
+
+#[test]
+fn test_latest_view_picks_most_recent_across_types_for_one_user() {
+    let (store, _guard) = fixture();
+    let store = store.with_clock(Arc::new(StepClock(Mutex::new(1_000.0))));
+    store.record_view("a@example.com", "book", 1, "책", "소설").unwrap();
+    store.record_view("a@example.com", "comic", 2, "만화", "웹툰").unwrap();
+    store.record_view("b@example.com", "book", 3, "남의 책", "소설").unwrap();
+
+    assert_eq!(store.latest_view("a@example.com").unwrap(), Some(LatestView { content_type: "comic".into(), book_id: 2 }));
+
+    store.record_view("a@example.com", "book", 1, "책", "소설").unwrap();
+    assert_eq!(store.latest_view("a@example.com").unwrap(), Some(LatestView { content_type: "book".into(), book_id: 1 }));
+}
+
+#[test]
+fn test_latest_view_is_none_without_history() {
+    let (store, _guard) = fixture();
+    assert_eq!(store.latest_view("nobody@example.com").unwrap(), None);
+}
+
+/// 부를 때마다 1초씩 흐르는 시계. 같은 초에 기록한 이력의 순서를 고정한다.
+struct StepClock(Mutex<f64>);
+
+impl sysdeps::Clock for StepClock {
+    fn now(&self) -> f64 {
+        let mut now = self.0.lock().unwrap();
+        *now += 1.0;
+        *now
+    }
+    fn monotonic(&self) -> f64 {
+        *self.0.lock().unwrap()
+    }
+    fn sleep(&self, _seconds: f64) {}
 }
 
 #[test]

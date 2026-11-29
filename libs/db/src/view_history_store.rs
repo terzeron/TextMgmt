@@ -59,6 +59,15 @@ const TRIM_SQL: &str = "
     )
 ";
 
+/// 한 사용자의 가장 최근 조회 1건. 책과 만화를 합쳐 고른다.
+const SELECT_LATEST_SQL: &str = "
+    SELECT content_type, book_id
+    FROM view_history
+    WHERE email = ? AND content_type IN ('book', 'comic')
+    ORDER BY viewed_at DESC, id DESC
+    LIMIT 1
+";
+
 const SELECT_ALL_SQL: &str = "
     SELECT email, content_type, book_id, title, category, viewed_at
     FROM view_history
@@ -201,6 +210,23 @@ impl ViewHistoryStore {
         users.sort_by_key(|user| std::cmp::Reverse(user.last_viewed_at));
         Ok(RecentViews { limit, users })
     }
+
+    /// 사용자 한 명이 마지막으로 연 책 또는 만화. 이력이 없으면 `None`이다.
+    pub fn latest_view(&self, email: &str) -> Result<Option<LatestView>, ViewHistoryError> {
+        let mut conn = self.get_connection()?;
+        let result = conn.fetch_one(SELECT_LATEST_SQL, &[email.into()]);
+        conn.close();
+        Ok(result?
+            .map(|row| LatestView { content_type: row.get("content_type").and_then(DbValue::as_str).unwrap_or("").to_string(), book_id: row.get("book_id").and_then(DbValue::as_i64).unwrap_or(0) }))
+    }
+}
+
+/// 사용자 한 명의 마지막 조회 대상.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LatestView {
+    pub content_type: String,
+    pub book_id: i64,
 }
 
 /// 조회 이력 한 건.
@@ -249,6 +275,10 @@ pub trait ViewHistoryApi: Send + Sync {
     fn list_recent_views(&self, _limit: usize) -> Result<RecentViews, ViewHistoryError> {
         Err(ViewHistoryError::Storage(UNIMPLEMENTED.to_string()))
     }
+
+    fn latest_view(&self, _email: &str) -> Result<Option<LatestView>, ViewHistoryError> {
+        Err(ViewHistoryError::Storage(UNIMPLEMENTED.to_string()))
+    }
 }
 
 impl ViewHistoryApi for ViewHistoryStore {
@@ -258,6 +288,10 @@ impl ViewHistoryApi for ViewHistoryStore {
 
     fn list_recent_views(&self, limit: usize) -> Result<RecentViews, ViewHistoryError> {
         ViewHistoryStore::list_recent_views(self, limit)
+    }
+
+    fn latest_view(&self, email: &str) -> Result<Option<LatestView>, ViewHistoryError> {
+        ViewHistoryStore::latest_view(self, email)
     }
 }
 
@@ -273,5 +307,6 @@ mod facade_tests {
     fn view_history_defaults_are_explicit() {
         assert!(EmptyViewHistory.record_view("a@b", "book", 1, "title", "category").is_err());
         assert!(EmptyViewHistory.list_recent_views(5).is_err());
+        assert!(EmptyViewHistory.latest_view("a@b").is_err());
     }
 }

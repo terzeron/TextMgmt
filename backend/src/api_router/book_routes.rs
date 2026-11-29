@@ -71,7 +71,7 @@ fn manager(deps: &AppDeps, uri: &Uri) -> ApiResult<Arc<dyn BookManagerApi>> {
     manager_for(deps, kind(uri) == "comic")
 }
 
-fn manager_for(deps: &AppDeps, comics: bool) -> ApiResult<Arc<dyn BookManagerApi>> {
+pub(super) fn manager_for(deps: &AppDeps, comics: bool) -> ApiResult<Arc<dyn BookManagerApi>> {
     if comics { deps.comics_manager() } else { deps.book_manager() }.map_err(|e| {
         log::warn!("도서 관리자를 쓸 수 없다: {e}");
         ApiError::unavailable()
@@ -88,7 +88,7 @@ impl From<MappingError> for ApiError {
 }
 
 /// viewer에게 숨긴 카테고리. viewer가 아니면 비어 있다.
-fn hidden_categories(deps: &AppDeps, payload: &Claims, comics: bool) -> ApiResult<Vec<String>> {
+pub(super) fn hidden_categories(deps: &AppDeps, payload: &Claims, comics: bool) -> ApiResult<Vec<String>> {
     if !payload.is_viewer() {
         return Ok(Vec::new());
     }

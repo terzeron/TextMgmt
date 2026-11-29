@@ -10,19 +10,21 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::app_deps::AppDeps;
-use super::book_routes::parse_book_id;
+use super::book_routes::{book_view, hidden_categories, manager_for, parse_book_id};
 use super::error_responses::{ApiError, ApiResult, RequestValidationError};
 use super::request_extractors::{ApiQuery, RequireAdmin, RequireAuth};
 use super::route_registry::Routes;
 use auth_manager::auth_service::Claims;
+use auth_manager::category_access_checker::is_hidden_category;
+use book_manager::book_metadata::BookLookupError;
 use db::view_history_store::MAX_RECENT_VIEWS;
 
 pub(super) fn routes() -> Routes {
-    Routes::new().post("/books/view-history/{book_id}", &["require_auth"], record_book_view).post("/comics/view-history/{book_id}", &["require_auth"], record_comic_view).get(
-        "/view-history",
-        &["require_admin"],
-        list_view_history,
-    )
+    Routes::new()
+        .post("/books/view-history/{book_id}", &["require_auth"], record_book_view)
+        .post("/comics/view-history/{book_id}", &["require_auth"], record_comic_view)
+        .get("/view-history", &["require_admin"], list_view_history)
+        .get("/view-history/latest", &["require_auth"], latest_view)
 }
 
 /// `book_id` 경로 값 검증. 정수가 아니면 422다.
@@ -74,4 +76,32 @@ async fn list_view_history(State(deps): State<Arc<AppDeps>>, RequireAdmin(_): Re
             Err(ApiError::unavailable())
         }
     }
+}
+
+/// 로그인한 사용자가 마지막으로 연 책 또는 만화 1건을 표지 표시용 책 정보와 함께 돌려준다.
+/// 이력이 없거나, 책이 사라졌거나, viewer가 더는 볼 수 없는 카테고리면 `result`는 null이다.
+async fn latest_view(State(deps): State<Arc<AppDeps>>, RequireAuth(payload): RequireAuth) -> ApiResult<Json<Value>> {
+    let latest = deps.view_history().map_err(|e| e.to_string()).and_then(|store| store.latest_view(&payload.email).map_err(|e| e.to_string()));
+    let latest = match latest {
+        Ok(Some(latest)) => latest,
+        Ok(None) => return Ok(Json(json!({"status": "success", "result": null}))),
+        Err(e) => {
+            log::error!("view_history_store.latest_view() failed: {e}");
+            return Err(ApiError::unavailable());
+        }
+    };
+    let comics = latest.content_type == "comic";
+    let manager = manager_for(&deps, comics)?;
+    let book = match manager.get_book(latest.book_id).await {
+        Ok(book) => book,
+        Err(BookLookupError::NotFound(_)) => return Ok(Json(json!({"status": "success", "result": null}))),
+        Err(e) => {
+            log::warn!("최근 조회 책을 찾지 못했다: book_id={}, {e}", latest.book_id);
+            return Err(ApiError::unavailable());
+        }
+    };
+    if is_hidden_category(&book.category, &hidden_categories(&deps, &payload, comics)?) {
+        return Ok(Json(json!({"status": "success", "result": null})));
+    }
+    Ok(Json(json!({"status": "success", "result": {"content_type": latest.content_type, "book": book_view(&book, manager.as_ref())}})))
 }

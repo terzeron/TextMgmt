@@ -92,6 +92,17 @@ function coverSource(book, apiPrefix) {
     : null;
 }
 
+/** 책 한 권의 표지. 카드 밖(첫 화면 최근 조회 등)에서 표지만 그릴 때 쓴다. */
+export function CoverThumb({ book, apiPrefix }) {
+  const src = coverSource(book, apiPrefix);
+  return <CoverImage key={src} src={src} fileType={book.file_type || ""} />;
+}
+
+CoverThumb.propTypes = {
+  book: PropTypes.object.isRequired,
+  apiPrefix: PropTypes.string.isRequired,
+};
+
 /**
  * 커버 카드 한 장. 서버가 준 fallbacks는 같은 작품의 다른 권이다.
  * 대표 권의 커버를 못 받으면 다음 권으로 차례로 넘어가고, 링크도 보이는 권을 연다.
