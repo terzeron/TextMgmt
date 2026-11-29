@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 const outletContext = { role: undefined };
@@ -13,12 +13,16 @@ vi.mock("react-router-dom", async () => {
   };
 });
 
-// 최근 조회 응답을 테스트가 정한다. null이면 콜백을 부르지 않는다.
-const latestResponse = { data: null, error: null };
+// URL별 응답을 테스트가 정한다. Error면 실패 콜백, 없으면 콜백을 부르지 않는다.
+const responses = {};
 const rawJsonGetReq = vi.fn((url, resolve, reject) => {
-  if (latestResponse.error) reject(latestResponse.error);
-  else if (latestResponse.data) resolve(latestResponse.data);
+  const response = responses[url];
+  if (response instanceof Error) reject(response);
+  else if (response) resolve(response);
 });
+const RECENT_URL = "/view-history/latest";
+const LATEST_BOOK_URL = "/latest?limit=1";
+const LATEST_COMIC_URL = "/comics/latest?limit=1";
 
 vi.mock("../src/Common.js", async () => {
   const actual = await vi.importActual("../src/Common.js");
@@ -39,8 +43,7 @@ describe("Home", () => {
     cleanup();
     vi.unstubAllGlobals();
     outletContext.role = undefined;
-    latestResponse.data = null;
-    latestResponse.error = null;
+    for (const url of Object.keys(responses)) delete responses[url];
     rawJsonGetReq.mockClear();
   });
 
@@ -88,74 +91,96 @@ describe("Home", () => {
     }
   });
 
-  describe("최근 조회", () => {
+  describe("표지 섹션", () => {
     const renderHome = () =>
       render(
         <MemoryRouter>
           <Home />
         </MemoryRouter>,
       );
+    const novel = { book_id: 7, title: "책 제목", category: "소설/한국", file_type: "epub", file_path: "소설/한국/a.epub" };
+    const comic = { book_id: 3, title: "만화 제목", file_type: "zip" };
 
-    it("role 이 없으면 최근 조회를 요청하지 않는다", () => {
+    it("role 이 없으면 아무것도 요청하지 않는다", () => {
       renderHome();
       expect(rawJsonGetReq).not.toHaveBeenCalled();
       expect(screen.queryByTestId("recent-view")).toBeNull();
+      expect(screen.queryByTestId("latest-registered")).toBeNull();
     });
 
-    it("최근 책을 h2 아래 표지로 보여 주고 책 보기로 연결한다", async () => {
+    it("최근 조회는 책과 만화를 h2 아래에 하나씩 보여 주고 각 보기로 연결한다", async () => {
       outletContext.role = "viewer";
-      latestResponse.data = {
-        status: "success",
-        result: {
-          content_type: "book",
-          book: { book_id: 7, title: "책 제목", category: "소설/한국", file_type: "epub", file_path: "소설/한국/a.epub" },
-        },
-      };
+      responses[RECENT_URL] = { status: "success", result: { book: novel, comic } };
       renderHome();
 
-      expect(rawJsonGetReq.mock.calls[0][0]).toBe("/view-history/latest");
       const heading = await screen.findByRole("heading", { level: 2, name: "최근 조회" });
-      const link = screen.getByRole("link", { name: "책 제목" });
-      expect(link.getAttribute("href")).toBe("/book-view/7?category=%EC%86%8C%EC%84%A4%2F%ED%95%9C%EA%B5%AD");
-      expect(heading.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(link.querySelector(".cover-grid-cover")).not.toBeNull();
-    });
-
-    it("최근 만화는 만화 보기로 연결하고 카테고리가 없으면 _root 를 쓴다", async () => {
-      outletContext.role = "admin";
-      latestResponse.data = {
-        status: "success",
-        result: { content_type: "comic", book: { book_id: 3, title: "만화", file_type: "zip" } },
-      };
-      renderHome();
-
-      const link = await screen.findByRole("link", { name: "만화" });
-      expect(link.getAttribute("href")).toBe("/comics-view/3?category=_root");
+      const section = screen.getByTestId("recent-view");
+      const bookLink = within(screen.getByTestId("recent-view-book")).getByRole("link", { name: "책 제목" });
+      const comicLink = within(screen.getByTestId("recent-view-comic")).getByRole("link", { name: "만화 제목" });
+      expect(bookLink.getAttribute("href")).toBe("/book-view/7?category=%EC%86%8C%EC%84%A4%2F%ED%95%9C%EA%B5%AD");
+      // 카테고리가 없으면 _root 를 쓴다
+      expect(comicLink.getAttribute("href")).toBe("/comics-view/3?category=_root");
+      expect(within(screen.getByTestId("recent-view-book")).getByText("책")).toBeDefined();
+      expect(within(screen.getByTestId("recent-view-comic")).getByText("만화")).toBeDefined();
+      expect(heading.compareDocumentPosition(bookLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(section.className).not.toContain("text-center");
+      expect(bookLink.querySelector(".cover-grid-cover")).not.toBeNull();
       // 서버가 표지를 만들 수 없는 포맷은 포맷명 박스로 그린다
-      expect(link.textContent).toBe("ZIP");
+      expect(comicLink.textContent).toBe("ZIP");
     });
 
-    it("이력이 없으면 아무것도 그리지 않는다", async () => {
+    it("한 유형만 있으면 그 유형만 보여 준다", async () => {
       outletContext.role = "viewer";
-      latestResponse.data = { status: "success", result: null };
+      responses[RECENT_URL] = { status: "success", result: { book: null, comic } };
       renderHome();
 
-      await waitFor(() => expect(rawJsonGetReq).toHaveBeenCalled());
-      expect(screen.queryByTestId("recent-view")).toBeNull();
+      await screen.findByTestId("recent-view-comic");
+      expect(screen.queryByTestId("recent-view-book")).toBeNull();
     });
 
-    it("요청이 실패하거나 실패 응답이면 아무것도 그리지 않는다", async () => {
-      outletContext.role = "viewer";
-      latestResponse.error = new Error("503");
+    it("최신 등록은 최근 조회 아래에 책 1권과 만화 1권을 보여 준다", async () => {
+      outletContext.role = "admin";
+      responses[RECENT_URL] = { status: "success", result: { book: novel, comic: null } };
+      responses[LATEST_BOOK_URL] = { status: "success", result: [{ book_id: 11, title: "새 책", category: "IT", file_type: "pdf" }] };
+      responses[LATEST_COMIC_URL] = { status: "success", result: [{ book_id: 21, title: "새 만화 1권", category: "웹툰/작품", file_type: "epub" }] };
       renderHome();
-      await waitFor(() => expect(rawJsonGetReq).toHaveBeenCalled());
+
+      const latest = await screen.findByTestId("latest-registered");
+      expect(within(latest).getByRole("heading", { level: 2, name: "최신 등록" })).toBeDefined();
+      expect(within(latest).getByRole("link", { name: "새 책" }).getAttribute("href")).toBe("/book-view/11?category=IT");
+      expect(within(latest).getByRole("link", { name: "새 만화 1권" }).getAttribute("href")).toBe("/comics-view/21?category=%EC%9B%B9%ED%88%B0%2F%EC%9E%91%ED%92%88");
+      const recent = screen.getByTestId("recent-view");
+      expect(recent.compareDocumentPosition(latest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("이력과 최신 목록이 비어 있으면 섹션을 그리지 않는다", async () => {
+      outletContext.role = "viewer";
+      responses[RECENT_URL] = { status: "success", result: { book: null, comic: null } };
+      responses[LATEST_BOOK_URL] = { status: "success", result: [] };
+      responses[LATEST_COMIC_URL] = { status: "success", result: [] };
+      renderHome();
+
+      await waitFor(() => expect(rawJsonGetReq).toHaveBeenCalledTimes(3));
       expect(screen.queryByTestId("recent-view")).toBeNull();
+      expect(screen.queryByTestId("latest-registered")).toBeNull();
+    });
+
+    it("요청이 실패하거나 실패 응답이면 섹션을 그리지 않는다", async () => {
+      outletContext.role = "viewer";
+      responses[RECENT_URL] = new Error("503");
+      responses[LATEST_BOOK_URL] = new Error("503");
+      responses[LATEST_COMIC_URL] = { status: "failure", result: [comic] };
+      renderHome();
+      await waitFor(() => expect(rawJsonGetReq).toHaveBeenCalledTimes(3));
+      expect(screen.queryByTestId("recent-view")).toBeNull();
+      expect(screen.queryByTestId("latest-registered")).toBeNull();
       cleanup();
 
-      latestResponse.error = null;
-      latestResponse.data = { status: "failure", result: { content_type: "book", book: { book_id: 1 } } };
+      responses[RECENT_URL] = { status: "failure", result: { book: novel } };
+      responses[LATEST_BOOK_URL] = { status: "success", result: null };
       renderHome();
       expect(screen.queryByTestId("recent-view")).toBeNull();
+      expect(screen.queryByTestId("latest-registered")).toBeNull();
     });
   });
 });

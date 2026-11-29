@@ -26,6 +26,7 @@
 use crate::{common, mysql_fixture};
 use auth_manager::auth_service::Claims;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,7 +35,7 @@ use axum::http::Method;
 use backend::api_router::{AppDeps, AuthMode, BookAccess, BookStub, HttpStatusError, InlineRunner, MAX_RECENT_VIEWS, ViewHistoryApi, app_with, route_dependencies};
 use common::TestClient;
 use common::log_capture::LogCapture;
-use db::view_history_store::{LatestView, RecentViews, ViewHistoryError, ViewHistoryStore};
+use db::view_history_store::{RecentViews, ViewHistoryError, ViewHistoryStore};
 use log::Level;
 use serde_json::{Value, json};
 
@@ -58,7 +59,7 @@ struct FakeStore {
     list_calls: Mutex<Vec<usize>>,
     record_error: Mutex<Option<String>>,
     list_error: Mutex<Option<String>>,
-    latest: Mutex<Option<LatestView>>,
+    latest: Mutex<HashMap<String, i64>>,
     latest_calls: Mutex<Vec<String>>,
 }
 
@@ -70,7 +71,7 @@ impl FakeStore {
             list_calls: Mutex::new(Vec::new()),
             record_error: Mutex::new(None),
             list_error: Mutex::new(None),
-            latest: Mutex::new(None),
+            latest: Mutex::new(HashMap::new()),
             latest_calls: Mutex::new(Vec::new()),
         })
     }
@@ -97,12 +98,12 @@ impl ViewHistoryApi for FakeStore {
         Ok(serde_json::from_value(self.list_result.lock().unwrap().clone()).expect("조회 이력 모양"))
     }
 
-    fn latest_view(&self, email: &str) -> Result<Option<LatestView>, ViewHistoryError> {
-        self.latest_calls.lock().unwrap().push(email.to_string());
+    fn latest_view(&self, email: &str, content_type: &str) -> Result<Option<i64>, ViewHistoryError> {
+        self.latest_calls.lock().unwrap().push(format!("{email} {content_type}"));
         if let Some(message) = self.list_error.lock().unwrap().clone() {
             return Err(ViewHistoryError::Storage(message));
         }
-        Ok(self.latest.lock().unwrap().clone())
+        Ok(self.latest.lock().unwrap().get(content_type).copied())
     }
 }
 
@@ -408,9 +409,9 @@ mod test_latest_view {
         Arc::new(OneBookManager { book, fail: false })
     }
 
-    fn store_with(content_type: &str, book_id: i64) -> Arc<FakeStore> {
+    fn store_with(views: &[(&str, i64)]) -> Arc<FakeStore> {
         let store = FakeStore::new();
-        *store.latest.lock().unwrap() = Some(LatestView { content_type: content_type.into(), book_id });
+        store.latest.lock().unwrap().extend(views.iter().map(|(content_type, book_id)| (content_type.to_string(), *book_id)));
         store
     }
 
@@ -424,59 +425,53 @@ mod test_latest_view {
     }
 
     #[tokio::test]
-    async fn test_returns_latest_book_with_cover_fields_for_current_user() {
-        let store = store_with("book", 7);
-        let client = client(viewer_payload(), store.clone(), manager(Some(book(7, "소설", "소설/a.epub", "epub"))), manager(None), &[]);
+    async fn test_returns_latest_book_and_comic_with_cover_fields_for_current_user() {
+        let store = store_with(&[("book", 7), ("comic", 3)]);
+        let client = client(viewer_payload(), store.clone(), manager(Some(book(7, "소설", "소설/a.epub", "epub"))), manager(Some(book(3, "웹툰", "웹툰/b.pdf", "pdf"))), &[]);
 
         let resp = client.get("/view-history/latest").await;
 
         assert_eq!(resp.status, 200);
         let body = resp.json();
-        assert_eq!(body["result"]["content_type"], json!("book"));
         assert_eq!(body["result"]["book"]["book_id"], json!(7));
         assert_eq!(body["result"]["book"]["file_type"], json!("epub"));
         assert_eq!(body["result"]["book"]["file_path"], json!("소설/a.epub"));
         assert_eq!(body["result"]["book"]["category"], json!("소설"));
-        assert_eq!(*store.latest_calls.lock().unwrap(), vec!["viewer@test.com".to_string()]);
+        assert_eq!(body["result"]["comic"]["book_id"], json!(3));
+        assert_eq!(body["result"]["comic"]["file_path"], json!("웹툰/b.pdf"));
+        assert_eq!(*store.latest_calls.lock().unwrap(), vec!["viewer@test.com book".to_string(), "viewer@test.com comic".to_string()]);
     }
 
     #[tokio::test]
-    async fn test_comic_is_looked_up_in_comics_manager() {
-        let client = client(admin_payload(), store_with("comic", 3), manager(None), manager(Some(book(3, "웹툰", "웹툰/b.pdf", "pdf"))), &[]);
-
-        let body = client.get("/view-history/latest").await.json();
-
-        assert_eq!(body["result"]["content_type"], json!("comic"));
-        assert_eq!(body["result"]["book"]["file_path"], json!("웹툰/b.pdf"));
-    }
-
-    #[tokio::test]
-    async fn test_no_history_returns_null() {
+    async fn test_no_history_returns_nulls() {
         let client = client(admin_payload(), FakeStore::new(), manager(None), manager(None), &[]);
 
         let resp = client.get("/view-history/latest").await;
 
         assert_eq!(resp.status, 200);
-        assert_eq!(resp.json(), json!({"status": "success", "result": null}));
+        assert_eq!(resp.json(), json!({"status": "success", "result": {"book": null, "comic": null}}));
     }
 
     #[tokio::test]
-    async fn test_deleted_book_returns_null() {
-        let client = client(admin_payload(), store_with("book", 9), manager(None), manager(None), &[]);
+    async fn test_deleted_book_is_null_and_other_type_still_shown() {
+        let client = client(admin_payload(), store_with(&[("book", 9), ("comic", 3)]), manager(None), manager(Some(book(3, "웹툰", "웹툰/b.pdf", "pdf"))), &[]);
 
-        assert_eq!(client.get("/view-history/latest").await.json()["result"], Value::Null);
+        let body = client.get("/view-history/latest").await.json();
+
+        assert_eq!(body["result"]["book"], Value::Null);
+        assert_eq!(body["result"]["comic"]["book_id"], json!(3));
     }
 
     #[tokio::test]
     async fn test_viewer_hidden_category_returns_null() {
-        let client = client(viewer_payload(), store_with("book", 7), manager(Some(book(7, "숨김/하위", "숨김/하위/a.epub", "epub"))), manager(None), &["숨김"]);
+        let client = client(viewer_payload(), store_with(&[("book", 7)]), manager(Some(book(7, "숨김/하위", "숨김/하위/a.epub", "epub"))), manager(None), &["숨김"]);
 
-        assert_eq!(client.get("/view-history/latest").await.json()["result"], Value::Null);
+        assert_eq!(client.get("/view-history/latest").await.json()["result"]["book"], Value::Null);
     }
 
     #[tokio::test]
     async fn test_admin_sees_hidden_category() {
-        let client = client(admin_payload(), store_with("book", 7), manager(Some(book(7, "숨김", "숨김/a.epub", "epub"))), manager(None), &["숨김"]);
+        let client = client(admin_payload(), store_with(&[("book", 7)]), manager(Some(book(7, "숨김", "숨김/a.epub", "epub"))), manager(None), &["숨김"]);
 
         assert_eq!(client.get("/view-history/latest").await.json()["result"]["book"]["book_id"], json!(7));
     }
@@ -493,7 +488,7 @@ mod test_latest_view {
     #[tokio::test]
     async fn test_book_lookup_failure_returns_503() {
         let failing: Arc<dyn BookManagerApi> = Arc::new(OneBookManager { book: None, fail: true });
-        let client = client(admin_payload(), store_with("book", 7), failing, manager(None), &[]);
+        let client = client(admin_payload(), store_with(&[("book", 7)]), failing, manager(None), &[]);
 
         assert_eq!(client.get("/view-history/latest").await.status, 503);
     }

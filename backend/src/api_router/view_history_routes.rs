@@ -16,7 +16,7 @@ use super::request_extractors::{ApiQuery, RequireAdmin, RequireAuth};
 use super::route_registry::Routes;
 use auth_manager::auth_service::Claims;
 use auth_manager::category_access_checker::is_hidden_category;
-use book_manager::book_metadata::BookLookupError;
+use book_manager::book_metadata::{BookLookupError, BookView};
 use db::view_history_store::MAX_RECENT_VIEWS;
 
 pub(super) fn routes() -> Routes {
@@ -78,30 +78,36 @@ async fn list_view_history(State(deps): State<Arc<AppDeps>>, RequireAdmin(_): Re
     }
 }
 
-/// 로그인한 사용자가 마지막으로 연 책 또는 만화 1건을 표지 표시용 책 정보와 함께 돌려준다.
-/// 이력이 없거나, 책이 사라졌거나, viewer가 더는 볼 수 없는 카테고리면 `result`는 null이다.
+/// 로그인한 사용자가 마지막으로 연 책 1권과 만화 1권을 표지 표시용 책 정보와 함께 돌려준다.
+/// 유형마다 이력이 없거나, 책이 사라졌거나, viewer가 더는 볼 수 없는 카테고리면 그 유형은 null이다.
 async fn latest_view(State(deps): State<Arc<AppDeps>>, RequireAuth(payload): RequireAuth) -> ApiResult<Json<Value>> {
-    let latest = deps.view_history().map_err(|e| e.to_string()).and_then(|store| store.latest_view(&payload.email).map_err(|e| e.to_string()));
-    let latest = match latest {
-        Ok(Some(latest)) => latest,
-        Ok(None) => return Ok(Json(json!({"status": "success", "result": null}))),
+    let book = latest_of(&deps, &payload, "book").await?;
+    let comic = latest_of(&deps, &payload, "comic").await?;
+    Ok(Json(json!({"status": "success", "result": {"book": book, "comic": comic}})))
+}
+
+/// 한 유형의 최근 조회 책. 보여 줄 수 없으면 `None`이다.
+async fn latest_of(deps: &AppDeps, payload: &Claims, content_type: &str) -> ApiResult<Option<BookView>> {
+    let book_id = match deps.view_history().map_err(|e| e.to_string()).and_then(|store| store.latest_view(&payload.email, content_type).map_err(|e| e.to_string())) {
+        Ok(Some(book_id)) => book_id,
+        Ok(None) => return Ok(None),
         Err(e) => {
             log::error!("view_history_store.latest_view() failed: {e}");
             return Err(ApiError::unavailable());
         }
     };
-    let comics = latest.content_type == "comic";
-    let manager = manager_for(&deps, comics)?;
-    let book = match manager.get_book(latest.book_id).await {
+    let comics = content_type == "comic";
+    let manager = manager_for(deps, comics)?;
+    let book = match manager.get_book(book_id).await {
         Ok(book) => book,
-        Err(BookLookupError::NotFound(_)) => return Ok(Json(json!({"status": "success", "result": null}))),
+        Err(BookLookupError::NotFound(_)) => return Ok(None),
         Err(e) => {
-            log::warn!("최근 조회 책을 찾지 못했다: book_id={}, {e}", latest.book_id);
+            log::warn!("최근 조회 책을 찾지 못했다: content_type={content_type}, book_id={book_id}, {e}");
             return Err(ApiError::unavailable());
         }
     };
-    if is_hidden_category(&book.category, &hidden_categories(&deps, &payload, comics)?) {
-        return Ok(Json(json!({"status": "success", "result": null})));
+    if is_hidden_category(&book.category, &hidden_categories(deps, payload, comics)?) {
+        return Ok(None);
     }
-    Ok(Json(json!({"status": "success", "result": {"content_type": latest.content_type, "book": book_view(&book, manager.as_ref())}})))
+    Ok(Some(book_view(&book, manager.as_ref())))
 }
