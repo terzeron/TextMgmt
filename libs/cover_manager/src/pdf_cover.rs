@@ -9,6 +9,8 @@ use std::io::Cursor;
 use std::path::Path;
 use sysdeps::SystemRunner;
 
+/// 쪽 세로가 가로의 이 배수 이상이면 웹툰 컷으로 보고 표지가 없다고 한다. 화면의 `TALL_COVER_RATIO`와 같다.
+pub const TALL_PAGE_RATIO: u32 = 2;
 /// 가장 큰 색 덩어리가 이 비율 이상이고
 pub const COVER_BACKGROUND_RATIO_THRESHOLD: f64 = 0.60;
 /// 윤곽선 화소가 이 비율 이하이면 빈 표지로 본다.
@@ -126,17 +128,18 @@ fn median_cut_palette(mut colors: Vec<([u8; 3], u32)>) -> Vec<[u8; 3]> {
 }
 
 /// PDF 첫 쪽(거의 빈 쪽이면 둘째 쪽)을 자르지 않고 표지로 그린다. 그리지 못하면 `None`이다.
-/// 등록한 커버는 1쪽 앞에 삽입되므로 1쪽이 곧 표지다.
+/// 등록한 커버는 1쪽 앞에 삽입되므로 1쪽이 곧 표지다. 고른 쪽이 긴 세로 컷(웹툰)이면 표지가 없다고 보고 `None`이다.
 pub fn render_pdf_cover(path: &Path) -> Option<RgbImage> {
     static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _slot = SLOT.lock().unwrap_or_else(|error| error.into_inner());
     let first = extract_first_page_jpeg(path).filter(|image| image.width() > 0 && image.height() > 0).or_else(|| render_pdf_cover_page(path, 1))?;
-    if is_mostly_blank_cover(&DynamicImage::ImageRgb8(first.clone()))
-        && let Some(second) = render_pdf_cover_page(path, 2)
-    {
-        return Some(second);
-    }
-    Some(first)
+    let cover = if is_mostly_blank_cover(&DynamicImage::ImageRgb8(first.clone())) { render_pdf_cover_page(path, 2).unwrap_or(first) } else { first };
+    (!is_tall_page(&cover)).then_some(cover)
+}
+
+/// 세로가 가로의 `TALL_PAGE_RATIO`배 이상인 쪽.
+fn is_tall_page(image: &RgbImage) -> bool {
+    image.height() >= image.width().saturating_mul(TALL_PAGE_RATIO)
 }
 
 /// 작은 단색 영역만 있는 이미지를 빈 표지로 판정한다. 64x96으로 줄여 가장 큰 색 덩어리의 비율과 윤곽선 화소 비율을 본다.
@@ -232,6 +235,13 @@ mod tests {
         assert_eq!(ppm_to_rgb(b"P6\n# poppler\n1 1\n255\r\n\x10\x20\x30").unwrap().get_pixel(0, 0).0, [16, 32, 48]);
         assert!(ppm_to_rgb(b"P5\n1 1\n255\n\x10").is_none(), "P6가 아닌 형식");
         assert!(ppm_to_rgb(b"P6\n1 1\n255").is_none(), "최댓값 뒤 구분자가 없다");
+    }
+
+    #[test]
+    fn a_page_twice_as_tall_as_wide_is_a_webtoon_cut() {
+        assert!(!super::is_tall_page(&RgbImage::new(100, 199)));
+        assert!(super::is_tall_page(&RgbImage::new(100, 200)));
+        assert!(!super::is_tall_page(&RgbImage::new(200, 100)));
     }
 
     #[test]

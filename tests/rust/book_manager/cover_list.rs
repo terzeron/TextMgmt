@@ -667,18 +667,13 @@ mod cover_member_lookup {
     }
 
     #[test]
-    fn test_extract_cover_thumbnail_keeps_the_whole_tall_first_page() {
-        // 세로로 긴 쪽도 자르지 않고 비율을 지켜 줄인다. 렌더 결과가 한 픽셀 어긋날 수 있어 높이는 범위로 본다.
+    fn test_extract_cover_thumbnail_has_no_cover_for_a_tall_first_page() {
+        // 세로가 가로의 2배 이상인 1쪽은 웹툰 컷이라 표지로 쓰지 않는다.
         let tmp = TempDir::new().unwrap();
         let pdf_path = tmp.path().join("tall.pdf");
         fs::write(&pdf_path, blank_pdf(66, 165)).unwrap();
 
-        let data = book_manager::cover_list::extract_cover_thumbnail(&pdf_path, "pdf", Some(200)).expect("썸네일");
-
-        assert_eq!(image::guess_format(&data).unwrap(), image::ImageFormat::Jpeg);
-        let thumb = image::load_from_memory(&data).unwrap();
-        assert_eq!(thumb.width(), 200);
-        assert!((497..=503).contains(&thumb.height()), "높이 {}", thumb.height());
+        assert_eq!(book_manager::cover_list::extract_cover_thumbnail(&pdf_path, "pdf", Some(200)), None);
     }
 
     #[test]
@@ -1112,21 +1107,16 @@ mod get_cover {
     }
 
     #[tokio::test]
-    async fn test_pdf_webtoon_keeps_the_whole_page() {
+    async fn test_pdf_webtoon_has_no_cover() {
         let e = env();
         create_test_webtoon_pdf(&e.dir().join("test_category/webtoon.pdf"));
         use_doc(&e.es, "test_category/webtoon.pdf", "pdf");
 
         let response = e.manager.get_cover(110, None).await;
 
-        // 세로로 긴 쪽도 위쪽만 자르지 않는다. 위(빨강)와 아래(파랑)가 모두 남는다.
-        assert_eq!(response.status_code, 200);
-        let img = decode(&response.body);
-        assert_eq!((img.width(), img.height()), (200, 800));
-        let (red, _green, blue) = pixel(&img, img.width() / 2, 10);
-        assert!(red > blue, "위: red={red}, blue={blue}");
-        let (red, _green, blue) = pixel(&img, img.width() / 2, img.height() - 10);
-        assert!(blue > red, "아래: red={red}, blue={blue}");
+        // 1쪽이 긴 세로 컷이면 표지가 없다. 캐시 파일도 남기지 않아 홈 최신 만화에서 빠진다.
+        assert_eq!(response.status_code, 404);
+        assert_eq!(count_matching(&e.dir().join(".cover_cache"), "110.v", ".jpg"), 0);
     }
 
     #[tokio::test]
