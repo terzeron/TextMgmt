@@ -9,10 +9,8 @@ use std::io::Cursor;
 use std::path::Path;
 use sysdeps::SystemRunner;
 
-/// 표지 가로:세로 비율.
-pub const COVER_ASPECT_RATIO: f64 = 2.0 / 3.0;
-/// 쪽 높이가 폭의 이 배 이상이면 위쪽만 표지로 자른다.
-pub const COVER_TALL_RATIO: f64 = 2.0;
+/// 쪽 세로가 가로의 이 배수 이상이면 웹툰 컷으로 보고 표지가 없다고 한다. 화면의 `TALL_COVER_RATIO`와 같다.
+pub const TALL_PAGE_RATIO: u32 = 2;
 /// 가장 큰 색 덩어리가 이 비율 이상이고
 pub const COVER_BACKGROUND_RATIO_THRESHOLD: f64 = 0.60;
 /// 윤곽선 화소가 이 비율 이하이면 빈 표지로 본다.
@@ -26,21 +24,6 @@ fn extract_first_page_jpeg(path: &Path) -> Option<RgbImage> {
     }
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     reader.decode().ok().map(|image| image.to_rgb8())
-}
-
-fn crop_cover_image(rendered: &RgbImage, width: u32) -> Option<RgbImage> {
-    let (render_width, render_height) = rendered.dimensions();
-    let (crop_width, crop_height) = if f64::from(render_height) >= f64::from(render_width) * COVER_TALL_RATIO {
-        (render_width.min(width), ((f64::from(width) / COVER_ASPECT_RATIO).round() as u32).min(render_height))
-    } else if render_width > render_height {
-        (render_width / 2, render_height)
-    } else {
-        (render_width, render_height)
-    };
-    if crop_width == 0 || crop_height == 0 {
-        return None;
-    }
-    Some(image::imageops::crop_imm(rendered, 0, 0, crop_width, crop_height).to_image())
 }
 
 fn ppm_to_rgb(bytes: &[u8]) -> Option<RgbImage> {
@@ -89,9 +72,9 @@ fn ppm_to_rgb(bytes: &[u8]) -> Option<RgbImage> {
 }
 
 /// Render a bounded page through the MuPDF Rust worker.
-fn render_pdf_cover_page(path: &Path, page: usize, width: u32) -> Option<RgbImage> {
+fn render_pdf_cover_page(path: &Path, page: usize) -> Option<RgbImage> {
     let ppm = pdf_engine::pdf_worker_client::render_page(&SystemRunner, path, page, MAX_RENDER_DIMENSION).ok()?;
-    crop_cover_image(&ppm_to_rgb(&ppm)?, width)
+    ppm_to_rgb(&ppm)
 }
 
 fn median_cut_palette(mut colors: Vec<([u8; 3], u32)>) -> Vec<[u8; 3]> {
@@ -144,17 +127,19 @@ fn median_cut_palette(mut colors: Vec<([u8; 3], u32)>) -> Vec<[u8; 3]> {
         .collect()
 }
 
-/// PDF 첫 쪽(거의 빈 쪽이면 둘째 쪽)을 표지로 그린다. 그리지 못하면 `None`이다.
-pub fn render_pdf_cover(path: &Path, width: u32) -> Option<RgbImage> {
+/// PDF 첫 쪽(거의 빈 쪽이면 둘째 쪽)을 자르지 않고 표지로 그린다. 그리지 못하면 `None`이다.
+/// 등록한 커버는 1쪽 앞에 삽입되므로 1쪽이 곧 표지다. 고른 쪽이 긴 세로 컷(웹툰)이면 표지가 없다고 보고 `None`이다.
+pub fn render_pdf_cover(path: &Path) -> Option<RgbImage> {
     static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _slot = SLOT.lock().unwrap_or_else(|error| error.into_inner());
-    let first = extract_first_page_jpeg(path).and_then(|image| crop_cover_image(&image, width)).or_else(|| render_pdf_cover_page(path, 1, width))?;
-    if is_mostly_blank_cover(&DynamicImage::ImageRgb8(first.clone()))
-        && let Some(second) = render_pdf_cover_page(path, 2, width)
-    {
-        return Some(second);
-    }
-    Some(first)
+    let first = extract_first_page_jpeg(path).filter(|image| image.width() > 0 && image.height() > 0).or_else(|| render_pdf_cover_page(path, 1))?;
+    let cover = if is_mostly_blank_cover(&DynamicImage::ImageRgb8(first.clone())) { render_pdf_cover_page(path, 2).unwrap_or(first) } else { first };
+    (!is_tall_page(&cover)).then_some(cover)
+}
+
+/// 세로가 가로의 `TALL_PAGE_RATIO`배 이상인 쪽.
+fn is_tall_page(image: &RgbImage) -> bool {
+    image.height() >= image.width().saturating_mul(TALL_PAGE_RATIO)
 }
 
 /// 작은 단색 영역만 있는 이미지를 빈 표지로 판정한다. 64x96으로 줄여 가장 큰 색 덩어리의 비율과 윤곽선 화소 비율을 본다.
@@ -253,8 +238,10 @@ mod tests {
     }
 
     #[test]
-    fn crop_of_an_empty_render_has_no_cover() {
-        assert!(super::crop_cover_image(&RgbImage::new(0, 0), 300).is_none());
+    fn a_page_twice_as_tall_as_wide_is_a_webtoon_cut() {
+        assert!(!super::is_tall_page(&RgbImage::new(100, 199)));
+        assert!(super::is_tall_page(&RgbImage::new(100, 200)));
+        assert!(!super::is_tall_page(&RgbImage::new(200, 100)));
     }
 
     #[test]

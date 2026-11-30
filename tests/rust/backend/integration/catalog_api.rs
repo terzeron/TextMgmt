@@ -139,6 +139,10 @@ async fn comics_latest_pages_one_card_per_work_with_fallbacks() {
     assert_eq!(result[0]["display_title"], "작품");
     assert_eq!(result[0]["fallbacks"][0]["book_id"], 2);
     assert_eq!(result[0]["fallbacks"][0]["file_path"], "1_웹툰/작품/작품 2화.pdf");
+    // 화면이 표지 URL에 붙이는 서버 표지 캐시 버전을 대표 권과 대체 권 모두에 싣는다.
+    let version = book_manager::BookManager::COVER_CACHE_VERSION;
+    assert_eq!(result[0]["cover_version"], version);
+    assert_eq!(result[0]["fallbacks"][0]["cover_version"], version);
     assert_eq!(es.calls_of("search_cover_files_paged"), vec![json!([["1_웹툰"], 1, null, ["hidden-comic", "old"]])]);
     assert_eq!(es.calls_of("search_group_representatives"), vec![json!([["1_웹툰/작품"], ["hidden-comic", "old"]])]);
     assert!(es.calls_of("search_latest_docs").is_empty());

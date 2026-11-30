@@ -10,7 +10,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::io::Cursor;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,9 +22,12 @@ use super::{BookManager, BookResponse, MAX_CATEGORY_PAGE_SIZE};
 use book_model::book_metadata::Book;
 use cover_browse::{CoverEntry, CoverGroup, CoverStats, MISSING_TIME, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, rank_candidates, work_directory};
 use search_manager::{CoverFileHits, decode_category_cursor, encode_category_cursor};
+use sysdeps::FsOps;
 pub use uncovered_book_finder::{CoverBooksPager, CoverPage};
 
 const COVER_GENERATION_LIMIT: usize = 10;
+/// 표지가 없다는 판정 표시 파일의 확장자. 썸네일(`.jpg`)과 같은 이름에 확장자만 다르다.
+pub const NO_COVER_EXTENSION: &str = "none";
 /// 대표 권의 커버를 못 만들 때 화면이 차례로 시도하는 같은 작품의 다른 권 수.
 const COVER_FALLBACK_COUNT: usize = 3;
 
@@ -86,7 +89,7 @@ impl BookManager {
     pub const COVER_THUMBNAIL_WIDTHS: [u32; 2] = [100, 200];
     pub const COVER_THUMBNAIL_WIDTH: u32 = 200;
     pub const COVER_JPEG_QUALITY: u8 = 85;
-    pub const COVER_CACHE_VERSION: u32 = 8;
+    pub const COVER_CACHE_VERSION: u32 = 10;
 
     /// EPUB 커버나 PDF 첫 쪽을 JPEG 썸네일로 돌려준다. 표지가 없거나 만들 수 없으면 404다.
     pub async fn get_cover(&self, book_id: i64, width: Option<i64>) -> BookResponse {
@@ -115,61 +118,59 @@ impl BookManager {
 
         let headers = vec![("Cache-Control".to_string(), "private, max-age=86400".to_string())];
         let jpeg = |body: Vec<u8>| BookResponse { status_code: 200, media_type: Some("image/jpeg".to_string()), headers: headers.clone(), body };
-        // book_id는 재사용 가능한 inode다. 경로와 원본 revision까지 구분해 다른 책의 표지를 피한다. ctime은 mtime을 보존한 덮어쓰기도 잡는다.
-        let source_key = format!(
-            "[{}, {}, {}, {}, {}, {}, {}]",
-            serde_json::to_string(&book.file_path.to_string_lossy()).unwrap_or_default(),
-            serde_json::to_string(&book.file_type).unwrap_or_default(),
-            source.dev(),
-            source.ino(),
-            source.size(),
-            source.mtime() * 1_000_000_000 + source.mtime_nsec(),
-            source.ctime() * 1_000_000_000 + source.ctime_nsec()
-        );
-        let digest = Sha256::digest(source_key.as_bytes());
-        let revision: String = digest.iter().map(|b| format!("{b:02x}")).collect::<String>().chars().take(32).collect();
+        // 표지가 없다는 판정도 캐시한다. 브라우저는 404를 저장하고, 서버는 표시 파일로 추출을 건너뛴다.
+        // 표지가 생기면 원본 revision이나 캐시 버전이 바뀌어 다른 이름이 되므로 이 판정은 저절로 쓰이지 않는다.
+        let no_cover = || BookResponse { headers: headers.clone(), ..BookResponse::text(404, format!("Cover not found: {book_id}")) };
         let cache_dir = self.path_prefix.join(".cover_cache");
-        let cache_file = cache_dir.join(format!("{book_id}.v{}.w{width}.{revision}.jpg", Self::COVER_CACHE_VERSION));
+        let cache_file = cover_cache_file(&cache_dir, &book, &source, width);
+        let no_cover_file = cache_file.with_extension(NO_COVER_EXTENSION);
         if let Ok(bytes) = std::fs::read(&cache_file) {
             return jpeg(bytes);
+        }
+        if no_cover_file.is_file() {
+            return no_cover();
         }
 
         let (path, file_type) = (book.file_path.clone(), book.file_type.clone());
         let thumbnailer = self.thumbnailer();
         let permit = self.state::<CoverSlots>().0.clone().acquire_owned().await.expect("private semaphore stays open");
-        let data = tokio::task::spawn_blocking(move || -> io::Result<Option<Vec<u8>>> {
+        let extracted = tokio::task::spawn_blocking(move || -> io::Result<Option<Vec<u8>>> {
             // HTTP handler가 취소되어도 추출·캐시 저장이 끝나야 슬롯이 반환된다.
             let _permit = permit;
             let _slot = acquire_cover_slot(&cache_dir)?;
             if let Ok(bytes) = std::fs::read(&cache_file) {
                 return Ok(Some(bytes));
             }
+            if no_cover_file.is_file() {
+                return Ok(None);
+            }
             let data = match thumbnailer {
                 Some(extractor) => extractor.extract_cover_thumbnail(&path, &file_type, Some(width)),
                 None => extract_cover_thumbnail(&path, &file_type, Some(width)),
             };
-            if let Some(bytes) = &data
-                && let Err(error) = std::fs::write(&cache_file, bytes)
-            {
-                log::warn!("Cover cache write failed ({}): {error}", cache_file.display());
+            let (target, bytes): (&Path, &[u8]) = match &data {
+                Some(bytes) => (&cache_file, bytes),
+                None => (&no_cover_file, b""),
+            };
+            if let Err(error) = std::fs::write(target, bytes) {
+                log::warn!("Cover cache write failed ({}): {error}", target.display());
             }
             Ok(data)
         })
-        .await
-        .unwrap_or_else(|e| {
-            // 손상 파일 등은 여기로 온다. 화면은 포맷명 상자로 대체한다.
-            log::warn!("Cover extraction failed for book_id={book_id} ({}): {e}", book.file_path.display());
-            Ok(None)
-        });
-        let data = match data {
-            Ok(data) => data,
-            Err(error) => {
+        .await;
+        match extracted {
+            Ok(Ok(Some(data))) => jpeg(data),
+            Ok(Ok(None)) => no_cover(),
+            Ok(Err(error)) => {
                 log::error!("Cover generation slot failed for book_id={book_id}: {error}");
-                return BookResponse::text(503, "커버 생성을 잠시 후 다시 시도해 주세요");
+                BookResponse::text(503, "커버 생성을 잠시 후 다시 시도해 주세요")
             }
-        };
-        let Some(data) = data else { return BookResponse::text(404, format!("Cover not found: {book_id}")) };
-        jpeg(data)
+            Err(error) => {
+                // 손상 파일 등은 여기로 온다. 화면은 포맷명 상자로 대체한다. 다시 시도할 수 있게 판정을 캐시하지 않는다.
+                log::warn!("Cover extraction failed for book_id={book_id} ({}): {error}", book.file_path.display());
+                BookResponse::text(404, format!("Cover not found: {book_id}"))
+            }
+        }
     }
 
     /// 커버 목록용 책을 최신순으로 한 페이지 조회한다. epub, pdf만 대상이다. 작품 디렉터리는 대표 한 권으로 묶는다.
@@ -278,6 +279,31 @@ impl BookManager {
     }
 }
 
+/// 표지 썸네일 캐시 파일 경로. `get_cover`가 이 이름으로 쓰고 읽는다.
+/// book_id는 재사용 가능한 inode다. 경로와 원본 revision까지 구분해 다른 책의 표지를 피한다. ctime은 mtime을 보존한 덮어쓰기도 잡는다.
+pub fn cover_cache_file(cache_dir: &Path, book: &Book, source: &std::fs::Metadata, width: u32) -> PathBuf {
+    let source_key = format!(
+        "[{}, {}, {}, {}, {}, {}, {}]",
+        serde_json::to_string(&book.file_path.to_string_lossy()).unwrap_or_default(),
+        serde_json::to_string(&book.file_type).unwrap_or_default(),
+        source.dev(),
+        source.ino(),
+        source.size(),
+        source.mtime() * 1_000_000_000 + source.mtime_nsec(),
+        source.ctime() * 1_000_000_000 + source.ctime_nsec()
+    );
+    let digest = Sha256::digest(source_key.as_bytes());
+    let revision: String = digest.iter().map(|b| format!("{b:02x}")).collect::<String>().chars().take(32).collect();
+    cache_dir.join(format!("{}.v{}.w{width}.{revision}.jpg", book.book_id, BookManager::COVER_CACHE_VERSION))
+}
+
+/// 표지 썸네일 캐시 파일이 어느 폭으로든 있는가. 원본은 stat만 하고 내용은 읽지 않는다.
+fn has_cover_cache(fs: &dyn FsOps, path_prefix: &Path, book: &Book) -> bool {
+    let Ok(source) = fs.metadata(&book.file_path) else { return false };
+    let cache_dir = path_prefix.join(".cover_cache");
+    source.is_file() && BookManager::COVER_THUMBNAIL_WIDTHS.iter().any(|&width| cover_cache_file(&cache_dir, book, &source, width).is_file())
+}
+
 /// 허용한 썸네일 폭만 통과시킨다. 임의 값이 캐시 파일을 무한히 늘리지 못하게 한다.
 pub fn normalize_cover_width(width: Option<i64>) -> u32 {
     match width {
@@ -292,7 +318,7 @@ pub fn extract_cover_thumbnail(file_path: &Path, file_type: &str, width: Option<
     let width = normalize_cover_width(width.map(i64::from));
     match file_type {
         "epub" => cover_manager::epub_cover::extract_epub_thumbnail(file_path, Some(width)),
-        "pdf" => cover_manager::pdf_cover::render_pdf_cover(file_path, width).and_then(|img| encode_cover_jpeg(&img, width)),
+        "pdf" => cover_manager::pdf_cover::render_pdf_cover(file_path).and_then(|img| encode_cover_jpeg(&img, width)),
         _ => None,
     }
 }

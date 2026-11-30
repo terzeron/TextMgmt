@@ -770,12 +770,15 @@ async fn test_save_clears_cover_cache() {
     let cache = e.root.join(".cover_cache");
     fs::create_dir(&cache).unwrap();
     fs::write(cache.join("1.v4.jpg"), b"old").unwrap();
+    // 표지를 넣는 편집 뒤에 "표지 없음" 판정이 남으면 빈 표지가 계속 나온다.
+    fs::write(cache.join("1.v4.w100.rev.none"), b"").unwrap();
     fs::write(cache.join("2.v4.jpg"), b"other book").unwrap();
 
     let (_, error) = e.run_pages(&[1]).await;
 
     assert_eq!(error, None);
     assert!(!cache.join("1.v4.jpg").exists());
+    assert!(!cache.join("1.v4.w100.rev.none").exists());
     assert!(cache.join("2.v4.jpg").exists());
 }
 

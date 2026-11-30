@@ -667,18 +667,13 @@ mod cover_member_lookup {
     }
 
     #[test]
-    fn test_extract_cover_thumbnail_scales_tall_first_page_to_exact_cover_size() {
-        // 쪽 폭 66pt 의 세로로 긴 쪽은 Poppler 렌더 결과가 한 픽셀 어긋나도 썸네일 크기가 고정된다.
+    fn test_extract_cover_thumbnail_has_no_cover_for_a_tall_first_page() {
+        // 세로가 가로의 2배 이상인 1쪽은 웹툰 컷이라 표지로 쓰지 않는다.
         let tmp = TempDir::new().unwrap();
         let pdf_path = tmp.path().join("tall.pdf");
         fs::write(&pdf_path, blank_pdf(66, 165)).unwrap();
 
-        let data = book_manager::cover_list::extract_cover_thumbnail(&pdf_path, "pdf", Some(200)).expect("썸네일");
-
-        assert_eq!(image::guess_format(&data).unwrap(), image::ImageFormat::Jpeg);
-        let thumb = image::load_from_memory(&data).unwrap();
-        // Rust round()는 동점에서 0에서 먼 쪽으로 반올림한다.
-        assert_eq!((thumb.width(), thumb.height()), (200, (200.0 / cover_manager::pdf_cover::COVER_ASPECT_RATIO).round() as u32));
+        assert_eq!(book_manager::cover_list::extract_cover_thumbnail(&pdf_path, "pdf", Some(200)), None);
     }
 
     #[test]
@@ -1094,35 +1089,35 @@ mod get_cover {
     }
 
     #[tokio::test]
-    async fn test_pdf_spread_uses_left_half_as_cover() {
+    async fn test_pdf_spread_keeps_the_whole_page() {
         let e = env();
         create_test_spread_pdf(&e.dir().join("test_category/spread.pdf"));
         use_doc(&e.es, "test_category/spread.pdf", "pdf");
 
         let response = e.manager.get_cover(109, None).await;
 
+        // 가로로 긴 쪽도 왼쪽 절반만 자르지 않는다. 왼쪽(빨강)과 오른쪽(파랑)이 모두 남는다.
         assert_eq!(response.status_code, 200);
         let img = decode(&response.body);
-        assert_eq!((img.width(), img.height()), (200, 267));
-        for x in [img.width() / 4, img.width() * 3 / 4] {
-            let (red, _green, blue) = pixel(&img, x, img.height() / 2);
-            assert!(red > blue, "x={x}: red={red}, blue={blue}");
-        }
+        assert_eq!((img.width(), img.height()), (200, 133));
+        let (red, _green, blue) = pixel(&img, img.width() / 4, img.height() / 2);
+        assert!(red > blue, "왼쪽: red={red}, blue={blue}");
+        let (red, _green, blue) = pixel(&img, img.width() * 3 / 4, img.height() / 2);
+        assert!(blue > red, "오른쪽: red={red}, blue={blue}");
     }
 
     #[tokio::test]
-    async fn test_pdf_webtoon_uses_top_cover_area() {
+    async fn test_pdf_webtoon_has_no_cover() {
         let e = env();
         create_test_webtoon_pdf(&e.dir().join("test_category/webtoon.pdf"));
         use_doc(&e.es, "test_category/webtoon.pdf", "pdf");
 
         let response = e.manager.get_cover(110, None).await;
 
-        assert_eq!(response.status_code, 200);
-        let img = decode(&response.body);
-        assert_eq!((img.width(), img.height()), (200, 300));
-        let (red, _green, blue) = pixel(&img, img.width() / 2, img.height() - 10);
-        assert!(red > blue, "red={red}, blue={blue}");
+        // 1쪽이 긴 세로 컷이면 표지가 없다. 썸네일(.jpg)을 남기지 않아 홈 최신 만화에서 빠지고, 표지 없음 표시(.none)만 남긴다.
+        assert_eq!(response.status_code, 404);
+        assert_eq!(count_matching(&e.dir().join(".cover_cache"), "110.v", ".jpg"), 0);
+        assert_eq!(count_matching(&e.dir().join(".cover_cache"), "110.v", ".none"), 1);
     }
 
     #[tokio::test]
@@ -1211,6 +1206,24 @@ mod get_cover {
             assert!(decode(&response.body).width() <= expected, "requested={requested:?}");
             assert!(count_matching(&e.dir().join(".cover_cache"), &format!("130.v{}.w{expected}.", BookManager::COVER_CACHE_VERSION), ".jpg") > 0, "requested={requested:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_get_cover_serves_the_file_named_by_cover_cache_file() {
+        let e = env();
+        let path = e.dir().join("test_category/named.pdf");
+        create_test_pdf(&path);
+        use_doc(&e.es, "test_category/named.pdf", "pdf");
+        let book = e.manager.get_book(132).await.unwrap();
+        let cache_dir = e.dir().join(".cover_cache");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let cached = book_manager::cover_list::cover_cache_file(&cache_dir, &book, &std::fs::metadata(&path).unwrap(), 100);
+        std::fs::write(&cached, b"cached-thumbnail").unwrap();
+
+        let response = e.manager.get_cover(132, Some(100)).await;
+
+        assert_eq!(response.status_code, 200);
+        assert_eq!(response.body, b"cached-thumbnail");
     }
 
     #[tokio::test]
@@ -1319,6 +1332,38 @@ mod cover_failures {
         let manager = BookManager::with_deps(deps(tmp.path(), &es).with_thumbnailer(thumbnailer(|_, _, _| panic!("decoder crashed"))));
         let resp = block_on(manager.get_cover(1, None));
         assert_eq!(resp.status_code, 404);
+        // 손상은 다시 시도할 수 있게 브라우저·서버 어디에도 "표지 없음"으로 남기지 않는다.
+        assert!(resp.headers.is_empty(), "{:?}", resp.headers);
+        assert_eq!(no_cover_files(tmp.path()), 0);
+    }
+
+    fn no_cover_files(root: &std::path::Path) -> usize {
+        fs::read_dir(root.join(".cover_cache")).map_or(0, |entries| entries.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".none")).count())
+    }
+
+    #[test]
+    fn test_get_cover_caches_a_missing_cover_for_the_browser_and_the_server() {
+        let tmp = tmp_dir();
+        let es = FakeEsManager::new();
+        epub_book(tmp.path(), &es);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let extractor = thumbnailer(move |_, _, _| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            None
+        });
+        let manager = BookManager::with_deps(deps(tmp.path(), &es).with_thumbnailer(extractor));
+
+        let first = block_on(manager.get_cover(1, Some(100)));
+        let second = block_on(manager.get_cover(1, Some(100)));
+
+        for resp in [&first, &second] {
+            assert_eq!(resp.status_code, 404);
+            assert_eq!(resp.headers, vec![("Cache-Control".to_string(), "private, max-age=86400".to_string())]);
+        }
+        // 두 번째 요청은 표시 파일을 보고 추출하지 않는다. 표시 파일은 .jpg가 아니라 홈 최신 만화 판정에 걸리지 않는다.
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(no_cover_files(tmp.path()), 1);
     }
 
     #[test]

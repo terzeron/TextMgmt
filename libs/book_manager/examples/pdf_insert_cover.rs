@@ -23,7 +23,7 @@ fn print_usage() {
 /// 서버의 `edit_pdf`가 지우는 캐시와 같은 규칙으로 `book_id`의 캐시 파일을 지운다.
 fn clear_caches(root: &Path, book_id: u64) -> Vec<String> {
     let mut removed = Vec::new();
-    let rules = [(".cover_cache", format!("{book_id}.v"), ".jpg"), (".preview_cache", format!("{book_id}_"), ".pdf")];
+    let rules = [(".cover_cache", format!("{book_id}.v"), ".jpg"), (".cover_cache", format!("{book_id}.v"), ".none"), (".preview_cache", format!("{book_id}_"), ".pdf")];
     for (directory, prefix, suffix) in &rules {
         let Ok(entries) = std::fs::read_dir(root.join(directory)) else { continue };
         for entry in entries.flatten() {

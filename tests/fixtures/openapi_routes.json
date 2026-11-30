@@ -491,6 +491,13 @@
   ],
   [
     "GET",
+    "/view-history/latest",
+    [
+      "require_auth"
+    ]
+  ],
+  [
+    "GET",
     "/wake",
     []
   ],

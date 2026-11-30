@@ -138,6 +138,21 @@ describe("CoverGrid", () => {
     expect(after).not.toBe(before);
   });
 
+  it("서버 표지 캐시 버전이 바뀌면 커버 URL 이 달라지고, 없으면 cv 를 붙이지 않는다", () => {
+    const [book] = makeBooks(1, "pdf");
+    const src = (coverVersion) => {
+      const { container, unmount } = render(
+        <CoverGrid results={[{ ...book, cover_version: coverVersion }]} basePath="/comics-view" />,
+      );
+      const value = container.querySelector("img").getAttribute("src");
+      unmount();
+      return value;
+    };
+    expect(src(10)).toContain("&cv=10");
+    expect(src(11)).toContain("&cv=11");
+    expect(src(undefined)).not.toContain("cv=");
+  });
+
   it("file_path 가 없으면 커버 URL 에 path 파라미터를 붙이지 않는다", () => {
     const [book] = makeBooks(1, "epub");
     const { container } = render(

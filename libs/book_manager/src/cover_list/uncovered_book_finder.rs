@@ -8,7 +8,7 @@ use std::time::Instant;
 use super::CoverPageOpts;
 use crate::{BookManager, BookManagerDeps, MAX_CATEGORY_PAGE_SIZE};
 use book_model::book_metadata::Book;
-use cover_manager::cover_status::{CoverStatusCache, has_cover_like_image, has_official_cover};
+use cover_manager::cover_status::{CoverStatusCache, has_official_cover};
 
 /// 표지 목록 한 쪽. `items`는 (대표 책, 작품 디렉터리 이름 또는 "")이다.
 /// `total`은 표지 목록에서만 채운다. 미표지 목록은 전체를 훑지 않으므로 모른다.
@@ -83,26 +83,12 @@ fn flags(books: &[Book]) -> Vec<bool> {
     cover_flags(books).into_iter().map(|covered| covered == Some(false)).collect()
 }
 
-/// 첫 화면에 표지로 보여 줄 만한 권. 긴 세로 컷(웹툰)만 빼므로 정식 표지 판정보다 느슨하다. 판정하지 못한 권은 뺀다.
-/// 기준이 정식 표지와 달라 `cover_status` 캐시를 쓰지 않는다.
-fn cover_like_flags(books: &[Book]) -> Vec<bool> {
-    books
-        .iter()
-        .map(|book| {
-            has_cover_like_image(&book.file_path, &book.file_type, &PDF_LOCK).unwrap_or_else(|error| {
-                log::warn!("Cover image check failed for {}: {error}", book.file_path.display());
-                false
-            })
-        })
-        .collect()
-}
-
 /// 스캔이 남길 권.
 #[derive(Clone, Copy)]
 enum ScanKeep {
     /// 커버 목록에서 정식 표지가 없는 권.
     Uncovered,
-    /// 최신 만화에서 대표 권 첫 이미지가 표지 모양(긴 세로 컷이 아님)인 작품.
+    /// 최신 만화에서 대표 권의 표지 썸네일 캐시 파일이 있는 작품.
     CoveredLatestComics,
 }
 
@@ -117,7 +103,7 @@ impl BookManager {
         self.scan_cover_pages(opts, ScanKeep::Uncovered).await
     }
 
-    /// 최신 만화 중 대표 권 첫 이미지가 표지 모양(긴 세로 컷이 아님)인 것만 최신순으로 모은다. 미표지 목록과 같은 시간·페이지 상한을 쓴다.
+    /// 최신 만화 중 대표 권의 표지 썸네일 캐시 파일이 있는 것만 최신순으로 모은다. 원본은 stat만 한다. 미표지 목록과 같은 시간·페이지 상한을 쓴다.
     pub async fn get_covered_latest_comic_covers(&self, opts: CoverPageOpts) -> Result<CoverPage, String> {
         self.scan_cover_pages(opts, ScanKeep::CoveredLatestComics).await
     }
@@ -138,9 +124,10 @@ impl BookManager {
                 (None, ScanKeep::CoveredLatestComics) => self.get_latest_comic_covers(opts.clone()).await,
             }?;
             let books: Vec<Book> = page.items.iter().map(|(book, _)| book.clone()).collect();
+            let (fs, path_prefix) = (self.fs.clone(), self.path_prefix.clone());
             let kept = tokio::task::spawn_blocking(move || match keep {
                 ScanKeep::Uncovered => flags(&books),
-                ScanKeep::CoveredLatestComics => cover_like_flags(&books),
+                ScanKeep::CoveredLatestComics => books.iter().map(|book| super::has_cover_cache(fs.as_ref(), &path_prefix, book)).collect(),
             })
             .await
             .map_err(|error| format!("표지 판정 실패: {error}"))?;
