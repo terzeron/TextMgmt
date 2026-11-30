@@ -1214,6 +1214,24 @@ mod get_cover {
     }
 
     #[tokio::test]
+    async fn test_get_cover_serves_the_file_named_by_cover_cache_file() {
+        let e = env();
+        let path = e.dir().join("test_category/named.pdf");
+        create_test_pdf(&path);
+        use_doc(&e.es, "test_category/named.pdf", "pdf");
+        let book = e.manager.get_book(132).await.unwrap();
+        let cache_dir = e.dir().join(".cover_cache");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let cached = book_manager::cover_list::cover_cache_file(&cache_dir, &book, &std::fs::metadata(&path).unwrap(), 100);
+        std::fs::write(&cached, b"cached-thumbnail").unwrap();
+
+        let response = e.manager.get_cover(132, Some(100)).await;
+
+        assert_eq!(response.status_code, 200);
+        assert_eq!(response.body, b"cached-thumbnail");
+    }
+
+    #[tokio::test]
     async fn test_width_tiers_do_not_share_cache() {
         let e = env();
         create_test_pdf(&e.dir().join("test_category/tiers.pdf"));

@@ -19,7 +19,7 @@ use common::{
     image::solid,
     pdf::{write_blank_pdf, write_image_pdf},
 };
-use cover_manager::cover_status::{CoverStatusCache, STANDARD_COVER_SIZES, has_cover_like_image, has_official_cover, pdf_first_image_size};
+use cover_manager::cover_status::{CoverStatusCache, STANDARD_COVER_SIZES, has_official_cover, pdf_first_image_size};
 use serde_json::json;
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -441,24 +441,6 @@ fn test_epub_is_judged_by_cover_metadata() {
     }
 }
 
-#[test]
-fn test_cover_like_image_excludes_only_tall_strips() {
-    let tmp = tempfile::tempdir().unwrap();
-    // 정식 표지 크기가 아니어도 표지 모양이면 참이다. 세로가 가로의 2배 이상이면 웹툰 컷으로 본다.
-    for (size, expected) in [((580, 838), true), ((480, 623), true), ((690, 1379), true), ((690, 1380), false), ((720, 6023), false)] {
-        let path = make_pdf(&tmp.path().join(format!("{}x{}.pdf", size.0, size.1)), Some(size));
-        assert_eq!(has_cover_like_image(&path, "pdf", &LOCK).unwrap(), expected, "size={size:?}");
-    }
-    assert!(!has_cover_like_image(&make_pdf(&tmp.path().join("blank.pdf"), None), "pdf", &LOCK).unwrap());
-    for cover in [false, true] {
-        let path = make_epub(&tmp.path().join(format!("{cover}.epub")), &EpubSpec::cover("3.0", cover));
-        assert_eq!(has_cover_like_image(&path, "epub", &LOCK).unwrap(), cover, "cover={cover}");
-    }
-    assert!(!has_cover_like_image(&tmp.path().join("a.zip"), "zip", &LOCK).unwrap());
-    assert!(has_cover_like_image(&tmp.path().join("missing.pdf"), "pdf", &LOCK).is_err());
-    assert!(has_cover_like_image(&tmp.path().join("missing.epub"), "epub", &LOCK).is_err());
-}
-
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn uncovered_http_uses_real_book_and_comic_managers() {
@@ -501,7 +483,7 @@ async fn uncovered_http_uses_real_book_and_comic_managers() {
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
-async fn covered_latest_comics_http_keeps_cover_like_representatives_with_fallbacks() {
+async fn covered_latest_comics_http_keeps_representatives_with_a_cover_cache_and_fallbacks() {
     use backend::api_router::{AppDeps, AuthMode, app_with};
     common::setup_env();
     tokio::task::spawn_blocking(mysql_fixture::mysql_container).await.unwrap();
@@ -523,9 +505,11 @@ async fn covered_latest_comics_http_keeps_cover_like_representatives_with_fallba
         let relative = path.strip_prefix(&book_root).unwrap();
         CoverBook::new(id, &json!({"category":"", "title":name, "author":"", "file_path":relative, "file_type":file_type, "file_size":0, "updated_time":"2026-01-01T00:00:00"}), 0.0)
     };
-    let covered = make(1, "covered.pdf", Some((480, 623)));
+    // 긴 세로 컷이어도 커버 캐시 파일이 있으면 남긴다. 캐시가 없는 권은 표지 크기여도 뺀다.
+    let covered = make(1, "covered.pdf", Some((690, 1600)));
     let fallback = make(2, "covered-2.pdf", Some((690, 1600)));
-    let plain = make(3, "plain.pdf", Some((690, 1600)));
+    let plain = make(3, "plain.pdf", Some((480, 623)));
+    let cached = write_cover_cache(&book_root, &covered, 200);
     // 서버가 표지를 그릴 수 없는 포맷은 뺀다.
     let archive = make(4, "archive.zip", None);
     let pages = Arc::new(Mutex::new(VecDeque::from([CoverPage {
@@ -552,24 +536,40 @@ async fn covered_latest_comics_http_keeps_cover_like_representatives_with_fallba
     assert_eq!(result[0]["display_title"], "작품 가");
     assert_eq!(result[0]["fallbacks"][0]["book_id"], 2);
     assert_eq!(body["next_cursor"], serde_json::Value::Null);
+    std::fs::remove_file(cached).unwrap();
+}
+
+/// `get_cover`가 쓰는 이름으로 표지 썸네일 캐시 파일을 둔다.
+fn write_cover_cache(root: &Path, book: &CoverBook, width: u32) -> PathBuf {
+    let cache_dir = root.join(".cover_cache");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    let path = book_manager::cover_list::cover_cache_file(&cache_dir, book, &std::fs::metadata(&book.file_path).unwrap(), width);
+    std::fs::write(&path, b"jpeg").unwrap();
+    path
 }
 
 #[tokio::test]
-#[allow(clippy::await_holding_lock)]
-async fn covered_latest_comics_scan_real_latest_page_and_skip_unjudgeable_volumes() {
-    mysql_fixture::mysql_container();
-    let _db_guard = mysql_fixture::db_lock();
+async fn covered_latest_comics_scan_real_latest_page_and_keep_only_cover_cached_volumes() {
     common::setup_env();
     let tmp = tempfile::tempdir().unwrap();
     let doc = |path: &str, category: &str| json!({"category":category, "title":path, "author":"", "file_path":path, "file_type":"pdf", "file_size":0, "updated_time":"2026-01-01T00:00:00"});
-    std::fs::create_dir_all(tmp.path().join("1_웹툰/가")).unwrap();
-    make_pdf(&tmp.path().join("1_웹툰/가/가 1화.pdf"), Some((480, 623)));
+    for work in ["가", "나"] {
+        std::fs::create_dir_all(tmp.path().join(format!("1_웹툰/{work}"))).unwrap();
+        make_pdf(&tmp.path().join(format!("1_웹툰/{work}/{work} 1화.pdf")), Some((690, 1600)));
+    }
+    // 작품 가는 w100 캐시만 있어도 남는다. 나는 캐시가 없고, 다는 대표 권 파일이 없다.
+    let mut cached = CoverBook::new(10, &doc("1_웹툰/가/가 1화.pdf", "1_웹툰/가"), 0.0);
+    cached.file_path = tmp.path().join("1_웹툰/가/가 1화.pdf");
+    write_cover_cache(tmp.path(), &cached, 100);
     let es = FakeEsManager::new();
     es.with(|s| {
-        s.cover_stats = [("1_웹툰/가".to_string(), (1, 100.0, 0.0)), ("1_웹툰/나".to_string(), (1, 200.0, 0.0))].into();
-        // 작품 나의 대표 권은 파일이 없어 판정할 수 없다. 표지 있는 목록에 올리지 않는다.
-        s.group_representatives =
-            [("1_웹툰/가".to_string(), vec![(10, doc("1_웹툰/가/가 1화.pdf", "1_웹툰/가"))]), ("1_웹툰/나".to_string(), vec![(20, doc("1_웹툰/나/나 1화.pdf", "1_웹툰/나"))])].into();
+        s.cover_stats = [("1_웹툰/가".to_string(), (1, 100.0, 0.0)), ("1_웹툰/나".to_string(), (1, 200.0, 0.0)), ("1_웹툰/다".to_string(), (1, 300.0, 0.0))].into();
+        s.group_representatives = [
+            ("1_웹툰/가".to_string(), vec![(10, doc("1_웹툰/가/가 1화.pdf", "1_웹툰/가"))]),
+            ("1_웹툰/나".to_string(), vec![(20, doc("1_웹툰/나/나 1화.pdf", "1_웹툰/나"))]),
+            ("1_웹툰/다".to_string(), vec![(30, doc("1_웹툰/다/다 1화.pdf", "1_웹툰/다"))]),
+        ]
+        .into();
     });
     let manager = BookManager::with_deps(BookManagerDeps::new(tmp.path().to_path_buf(), es));
 

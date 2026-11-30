@@ -10,7 +10,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::io::Cursor;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ use super::{BookManager, BookResponse, MAX_CATEGORY_PAGE_SIZE};
 use book_model::book_metadata::Book;
 use cover_browse::{CoverEntry, CoverGroup, CoverStats, MISSING_TIME, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, rank_candidates, work_directory};
 use search_manager::{CoverFileHits, decode_category_cursor, encode_category_cursor};
+use sysdeps::FsOps;
 pub use uncovered_book_finder::{CoverBooksPager, CoverPage};
 
 const COVER_GENERATION_LIMIT: usize = 10;
@@ -115,21 +116,8 @@ impl BookManager {
 
         let headers = vec![("Cache-Control".to_string(), "private, max-age=86400".to_string())];
         let jpeg = |body: Vec<u8>| BookResponse { status_code: 200, media_type: Some("image/jpeg".to_string()), headers: headers.clone(), body };
-        // book_id는 재사용 가능한 inode다. 경로와 원본 revision까지 구분해 다른 책의 표지를 피한다. ctime은 mtime을 보존한 덮어쓰기도 잡는다.
-        let source_key = format!(
-            "[{}, {}, {}, {}, {}, {}, {}]",
-            serde_json::to_string(&book.file_path.to_string_lossy()).unwrap_or_default(),
-            serde_json::to_string(&book.file_type).unwrap_or_default(),
-            source.dev(),
-            source.ino(),
-            source.size(),
-            source.mtime() * 1_000_000_000 + source.mtime_nsec(),
-            source.ctime() * 1_000_000_000 + source.ctime_nsec()
-        );
-        let digest = Sha256::digest(source_key.as_bytes());
-        let revision: String = digest.iter().map(|b| format!("{b:02x}")).collect::<String>().chars().take(32).collect();
         let cache_dir = self.path_prefix.join(".cover_cache");
-        let cache_file = cache_dir.join(format!("{book_id}.v{}.w{width}.{revision}.jpg", Self::COVER_CACHE_VERSION));
+        let cache_file = cover_cache_file(&cache_dir, &book, &source, width);
         if let Ok(bytes) = std::fs::read(&cache_file) {
             return jpeg(bytes);
         }
@@ -276,6 +264,31 @@ impl BookManager {
         let others = ranked.filter_map(|(id, doc)| self.try_make_book(id, &doc, 0.0).map_err(|error| log::warn!("대체 커버 후보를 건너뛴다(book_id={id}): {error}")).ok()).collect();
         Ok(Some((representative, others)))
     }
+}
+
+/// 표지 썸네일 캐시 파일 경로. `get_cover`가 이 이름으로 쓰고 읽는다.
+/// book_id는 재사용 가능한 inode다. 경로와 원본 revision까지 구분해 다른 책의 표지를 피한다. ctime은 mtime을 보존한 덮어쓰기도 잡는다.
+pub fn cover_cache_file(cache_dir: &Path, book: &Book, source: &std::fs::Metadata, width: u32) -> PathBuf {
+    let source_key = format!(
+        "[{}, {}, {}, {}, {}, {}, {}]",
+        serde_json::to_string(&book.file_path.to_string_lossy()).unwrap_or_default(),
+        serde_json::to_string(&book.file_type).unwrap_or_default(),
+        source.dev(),
+        source.ino(),
+        source.size(),
+        source.mtime() * 1_000_000_000 + source.mtime_nsec(),
+        source.ctime() * 1_000_000_000 + source.ctime_nsec()
+    );
+    let digest = Sha256::digest(source_key.as_bytes());
+    let revision: String = digest.iter().map(|b| format!("{b:02x}")).collect::<String>().chars().take(32).collect();
+    cache_dir.join(format!("{}.v{}.w{width}.{revision}.jpg", book.book_id, BookManager::COVER_CACHE_VERSION))
+}
+
+/// 표지 썸네일 캐시 파일이 어느 폭으로든 있는가. 원본은 stat만 하고 내용은 읽지 않는다.
+fn has_cover_cache(fs: &dyn FsOps, path_prefix: &Path, book: &Book) -> bool {
+    let Ok(source) = fs.metadata(&book.file_path) else { return false };
+    let cache_dir = path_prefix.join(".cover_cache");
+    source.is_file() && BookManager::COVER_THUMBNAIL_WIDTHS.iter().any(|&width| cover_cache_file(&cache_dir, book, &source, width).is_file())
 }
 
 /// 허용한 썸네일 폭만 통과시킨다. 임의 값이 캐시 파일을 무한히 늘리지 못하게 한다.

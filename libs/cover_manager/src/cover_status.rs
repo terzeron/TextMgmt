@@ -67,19 +67,6 @@ pub fn has_official_cover(path: &Path, file_type: &str, lock: &Mutex<()>) -> Res
     }
 }
 
-/// 첫 이미지 세로가 가로의 이 배수 이상이면 웹툰 컷으로 보고 표지로 치지 않는다. 화면의 `TALL_COVER_RATIO`와 같다.
-pub const TALL_IMAGE_RATIO: u32 = 2;
-
-/// 표지로 보여 줄 만한 첫 이미지가 있는가. PDF는 첫 이미지가 긴 세로 컷이 아니면, EPUB은 표지를 지정했으면 참이다.
-/// 서버가 표지를 그리지 못하는 다른 형식은 거짓이다. 정식 표지 판정(`has_official_cover`)보다 느슨하다.
-pub fn has_cover_like_image(path: &Path, file_type: &str, lock: &Mutex<()>) -> Result<bool, String> {
-    match file_type {
-        "pdf" => Ok(pdf_first_image_size(path, lock)?.is_some_and(|(width, height)| width > 0 && height < width.saturating_mul(TALL_IMAGE_RATIO))),
-        "epub" => crate::epub_cover::inspect_epub(path).map(|inspection| inspection.has_cover).map_err(|e| e.to_string()),
-        _ => Ok(false),
-    }
-}
-
 pub struct CoverStatusCache {
     provider: ConnectionProvider,
     ready: Mutex<bool>,
