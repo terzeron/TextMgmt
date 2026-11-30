@@ -82,6 +82,9 @@ pub struct BookView {
     pub created_time: String,
     pub updated_time: String,
     pub score: f64,
+    /// 서버 표지 썸네일 캐시 버전. 화면이 표지 URL에 붙여, 서버 판정이 바뀌면 브라우저 캐시를 쓰지 않게 한다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover_version: Option<u32>,
 }
 
 /// `2020-01-02T03:04:05.123456` 모양.
@@ -182,6 +185,7 @@ impl Book {
             created_time: iso_micros(&self.created_time),
             updated_time: iso_micros(&self.updated_time),
             score: self.score,
+            cover_version: None,
         }
     }
 }

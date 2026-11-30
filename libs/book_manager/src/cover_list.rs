@@ -26,6 +26,8 @@ use sysdeps::FsOps;
 pub use uncovered_book_finder::{CoverBooksPager, CoverPage};
 
 const COVER_GENERATION_LIMIT: usize = 10;
+/// 표지가 없다는 판정 표시 파일의 확장자. 썸네일(`.jpg`)과 같은 이름에 확장자만 다르다.
+pub const NO_COVER_EXTENSION: &str = "none";
 /// 대표 권의 커버를 못 만들 때 화면이 차례로 시도하는 같은 작품의 다른 권 수.
 const COVER_FALLBACK_COUNT: usize = 3;
 
@@ -116,48 +118,59 @@ impl BookManager {
 
         let headers = vec![("Cache-Control".to_string(), "private, max-age=86400".to_string())];
         let jpeg = |body: Vec<u8>| BookResponse { status_code: 200, media_type: Some("image/jpeg".to_string()), headers: headers.clone(), body };
+        // 표지가 없다는 판정도 캐시한다. 브라우저는 404를 저장하고, 서버는 표시 파일로 추출을 건너뛴다.
+        // 표지가 생기면 원본 revision이나 캐시 버전이 바뀌어 다른 이름이 되므로 이 판정은 저절로 쓰이지 않는다.
+        let no_cover = || BookResponse { headers: headers.clone(), ..BookResponse::text(404, format!("Cover not found: {book_id}")) };
         let cache_dir = self.path_prefix.join(".cover_cache");
         let cache_file = cover_cache_file(&cache_dir, &book, &source, width);
+        let no_cover_file = cache_file.with_extension(NO_COVER_EXTENSION);
         if let Ok(bytes) = std::fs::read(&cache_file) {
             return jpeg(bytes);
+        }
+        if no_cover_file.is_file() {
+            return no_cover();
         }
 
         let (path, file_type) = (book.file_path.clone(), book.file_type.clone());
         let thumbnailer = self.thumbnailer();
         let permit = self.state::<CoverSlots>().0.clone().acquire_owned().await.expect("private semaphore stays open");
-        let data = tokio::task::spawn_blocking(move || -> io::Result<Option<Vec<u8>>> {
+        let extracted = tokio::task::spawn_blocking(move || -> io::Result<Option<Vec<u8>>> {
             // HTTP handler가 취소되어도 추출·캐시 저장이 끝나야 슬롯이 반환된다.
             let _permit = permit;
             let _slot = acquire_cover_slot(&cache_dir)?;
             if let Ok(bytes) = std::fs::read(&cache_file) {
                 return Ok(Some(bytes));
             }
+            if no_cover_file.is_file() {
+                return Ok(None);
+            }
             let data = match thumbnailer {
                 Some(extractor) => extractor.extract_cover_thumbnail(&path, &file_type, Some(width)),
                 None => extract_cover_thumbnail(&path, &file_type, Some(width)),
             };
-            if let Some(bytes) = &data
-                && let Err(error) = std::fs::write(&cache_file, bytes)
-            {
-                log::warn!("Cover cache write failed ({}): {error}", cache_file.display());
+            let (target, bytes): (&Path, &[u8]) = match &data {
+                Some(bytes) => (&cache_file, bytes),
+                None => (&no_cover_file, b""),
+            };
+            if let Err(error) = std::fs::write(target, bytes) {
+                log::warn!("Cover cache write failed ({}): {error}", target.display());
             }
             Ok(data)
         })
-        .await
-        .unwrap_or_else(|e| {
-            // 손상 파일 등은 여기로 온다. 화면은 포맷명 상자로 대체한다.
-            log::warn!("Cover extraction failed for book_id={book_id} ({}): {e}", book.file_path.display());
-            Ok(None)
-        });
-        let data = match data {
-            Ok(data) => data,
-            Err(error) => {
+        .await;
+        match extracted {
+            Ok(Ok(Some(data))) => jpeg(data),
+            Ok(Ok(None)) => no_cover(),
+            Ok(Err(error)) => {
                 log::error!("Cover generation slot failed for book_id={book_id}: {error}");
-                return BookResponse::text(503, "커버 생성을 잠시 후 다시 시도해 주세요");
+                BookResponse::text(503, "커버 생성을 잠시 후 다시 시도해 주세요")
             }
-        };
-        let Some(data) = data else { return BookResponse::text(404, format!("Cover not found: {book_id}")) };
-        jpeg(data)
+            Err(error) => {
+                // 손상 파일 등은 여기로 온다. 화면은 포맷명 상자로 대체한다. 다시 시도할 수 있게 판정을 캐시하지 않는다.
+                log::warn!("Cover extraction failed for book_id={book_id} ({}): {error}", book.file_path.display());
+                BookResponse::text(404, format!("Cover not found: {book_id}"))
+            }
+        }
     }
 
     /// 커버 목록용 책을 최신순으로 한 페이지 조회한다. epub, pdf만 대상이다. 작품 디렉터리는 대표 한 권으로 묶는다.

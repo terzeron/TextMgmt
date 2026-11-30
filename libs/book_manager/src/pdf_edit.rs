@@ -102,12 +102,14 @@ impl BookManager {
         self.pdf_cache().clear();
         self.page_count_cache().clear();
         let _ = self.fs.remove_file(&self.path_prefix.join(".preview_cache").join(format!("{book_id}.pdf")));
-        for (directory, prefix, suffix) in [(".cover_cache", format!("{book_id}.v"), ".jpg"), (".preview_cache", format!("{book_id}_"), ".pdf")] {
+        // 표지 캐시는 썸네일(.jpg)과 표지 없음 표시(.none)를 함께 지운다. 표지를 넣은 뒤 빈 표지가 남지 않게 한다.
+        let no_cover = format!(".{}", crate::cover_list::NO_COVER_EXTENSION);
+        for (directory, prefix, suffixes) in [(".cover_cache", format!("{book_id}.v"), vec![".jpg", no_cover.as_str()]), (".preview_cache", format!("{book_id}_"), vec![".pdf"])] {
             if let Ok(entries) = std::fs::read_dir(self.path_prefix.join(directory)) {
                 for entry in entries.flatten() {
                     let name = entry.file_name();
                     let name = name.to_string_lossy();
-                    if name.starts_with(&prefix) && name.ends_with(suffix) {
+                    if name.starts_with(&prefix) && suffixes.iter().any(|suffix| name.ends_with(suffix)) {
                         let _ = self.fs.remove_file(&entry.path());
                     }
                 }

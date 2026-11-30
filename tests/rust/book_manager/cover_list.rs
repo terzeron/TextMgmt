@@ -1114,9 +1114,10 @@ mod get_cover {
 
         let response = e.manager.get_cover(110, None).await;
 
-        // 1쪽이 긴 세로 컷이면 표지가 없다. 캐시 파일도 남기지 않아 홈 최신 만화에서 빠진다.
+        // 1쪽이 긴 세로 컷이면 표지가 없다. 썸네일(.jpg)을 남기지 않아 홈 최신 만화에서 빠지고, 표지 없음 표시(.none)만 남긴다.
         assert_eq!(response.status_code, 404);
         assert_eq!(count_matching(&e.dir().join(".cover_cache"), "110.v", ".jpg"), 0);
+        assert_eq!(count_matching(&e.dir().join(".cover_cache"), "110.v", ".none"), 1);
     }
 
     #[tokio::test]
@@ -1331,6 +1332,38 @@ mod cover_failures {
         let manager = BookManager::with_deps(deps(tmp.path(), &es).with_thumbnailer(thumbnailer(|_, _, _| panic!("decoder crashed"))));
         let resp = block_on(manager.get_cover(1, None));
         assert_eq!(resp.status_code, 404);
+        // 손상은 다시 시도할 수 있게 브라우저·서버 어디에도 "표지 없음"으로 남기지 않는다.
+        assert!(resp.headers.is_empty(), "{:?}", resp.headers);
+        assert_eq!(no_cover_files(tmp.path()), 0);
+    }
+
+    fn no_cover_files(root: &std::path::Path) -> usize {
+        fs::read_dir(root.join(".cover_cache")).map_or(0, |entries| entries.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".none")).count())
+    }
+
+    #[test]
+    fn test_get_cover_caches_a_missing_cover_for_the_browser_and_the_server() {
+        let tmp = tmp_dir();
+        let es = FakeEsManager::new();
+        epub_book(tmp.path(), &es);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let extractor = thumbnailer(move |_, _, _| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            None
+        });
+        let manager = BookManager::with_deps(deps(tmp.path(), &es).with_thumbnailer(extractor));
+
+        let first = block_on(manager.get_cover(1, Some(100)));
+        let second = block_on(manager.get_cover(1, Some(100)));
+
+        for resp in [&first, &second] {
+            assert_eq!(resp.status_code, 404);
+            assert_eq!(resp.headers, vec![("Cache-Control".to_string(), "private, max-age=86400".to_string())]);
+        }
+        // 두 번째 요청은 표시 파일을 보고 추출하지 않는다. 표시 파일은 .jpg가 아니라 홈 최신 만화 판정에 걸리지 않는다.
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(no_cover_files(tmp.path()), 1);
     }
 
     #[test]

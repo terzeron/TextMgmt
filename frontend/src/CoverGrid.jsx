@@ -83,8 +83,12 @@ CoverImage.propTypes = {
 
 function coverSource(book, apiPrefix) {
   // ID를 재사용해도 브라우저가 이전 책의 이미지를 쓰지 않도록 원본 경로도 구분한다.
+  // cv는 서버 표지 캐시 버전이다. 서버만 다시 배포해 표지 판정이 바뀌어도 URL이 달라져
+  // 브라우저가 저장한 이전 표지나 "표지 없음"(404)을 쓰지 않는다.
   return COVER_FILE_TYPES.has(book.file_type || "")
     ? `${getApiUrlPrefix()}${apiPrefix}/cover/${book.book_id}?v=${COVER_VERSION}${
+        book.cover_version != null ? `&cv=${book.cover_version}` : ""
+      }${
         book.updated_time
           ? `&u=${encodeURIComponent(book.updated_time)}`
           : ""

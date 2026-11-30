@@ -152,11 +152,11 @@ struct CategoryNameQuery {
     category: String,
 }
 
-/// manager의 책 루트를 기준으로 경로를 상대화한 응답 모양.
+/// manager의 책 루트를 기준으로 경로를 상대화한 응답 모양. 표지 URL에 붙일 서버 표지 캐시 버전을 싣는다.
 pub(super) fn book_view(book: &Book, manager: &dyn BookManagerApi) -> BookView {
     let manager_prefix = manager.path_prefix();
     let prefix = if !manager_prefix.as_os_str().is_empty() && book.file_path.starts_with(&manager_prefix) { manager_prefix } else { Book::path_prefix() };
-    book.view_with_prefix(&prefix)
+    BookView { cover_version: Some(book_manager::BookManager::COVER_CACHE_VERSION), ..book.view_with_prefix(&prefix) }
 }
 
 #[cfg(test)]
