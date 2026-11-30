@@ -87,7 +87,7 @@ impl BookManager {
     pub const COVER_THUMBNAIL_WIDTHS: [u32; 2] = [100, 200];
     pub const COVER_THUMBNAIL_WIDTH: u32 = 200;
     pub const COVER_JPEG_QUALITY: u8 = 85;
-    pub const COVER_CACHE_VERSION: u32 = 8;
+    pub const COVER_CACHE_VERSION: u32 = 9;
 
     /// EPUB 커버나 PDF 첫 쪽을 JPEG 썸네일로 돌려준다. 표지가 없거나 만들 수 없으면 404다.
     pub async fn get_cover(&self, book_id: i64, width: Option<i64>) -> BookResponse {
@@ -305,7 +305,7 @@ pub fn extract_cover_thumbnail(file_path: &Path, file_type: &str, width: Option<
     let width = normalize_cover_width(width.map(i64::from));
     match file_type {
         "epub" => cover_manager::epub_cover::extract_epub_thumbnail(file_path, Some(width)),
-        "pdf" => cover_manager::pdf_cover::render_pdf_cover(file_path, width).and_then(|img| encode_cover_jpeg(&img, width)),
+        "pdf" => cover_manager::pdf_cover::render_pdf_cover(file_path).and_then(|img| encode_cover_jpeg(&img, width)),
         _ => None,
     }
 }

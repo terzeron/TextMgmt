@@ -9,10 +9,6 @@ use std::io::Cursor;
 use std::path::Path;
 use sysdeps::SystemRunner;
 
-/// 표지 가로:세로 비율.
-pub const COVER_ASPECT_RATIO: f64 = 2.0 / 3.0;
-/// 쪽 높이가 폭의 이 배 이상이면 위쪽만 표지로 자른다.
-pub const COVER_TALL_RATIO: f64 = 2.0;
 /// 가장 큰 색 덩어리가 이 비율 이상이고
 pub const COVER_BACKGROUND_RATIO_THRESHOLD: f64 = 0.60;
 /// 윤곽선 화소가 이 비율 이하이면 빈 표지로 본다.
@@ -26,21 +22,6 @@ fn extract_first_page_jpeg(path: &Path) -> Option<RgbImage> {
     }
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     reader.decode().ok().map(|image| image.to_rgb8())
-}
-
-fn crop_cover_image(rendered: &RgbImage, width: u32) -> Option<RgbImage> {
-    let (render_width, render_height) = rendered.dimensions();
-    let (crop_width, crop_height) = if f64::from(render_height) >= f64::from(render_width) * COVER_TALL_RATIO {
-        (render_width.min(width), ((f64::from(width) / COVER_ASPECT_RATIO).round() as u32).min(render_height))
-    } else if render_width > render_height {
-        (render_width / 2, render_height)
-    } else {
-        (render_width, render_height)
-    };
-    if crop_width == 0 || crop_height == 0 {
-        return None;
-    }
-    Some(image::imageops::crop_imm(rendered, 0, 0, crop_width, crop_height).to_image())
 }
 
 fn ppm_to_rgb(bytes: &[u8]) -> Option<RgbImage> {
@@ -89,9 +70,9 @@ fn ppm_to_rgb(bytes: &[u8]) -> Option<RgbImage> {
 }
 
 /// Render a bounded page through the MuPDF Rust worker.
-fn render_pdf_cover_page(path: &Path, page: usize, width: u32) -> Option<RgbImage> {
+fn render_pdf_cover_page(path: &Path, page: usize) -> Option<RgbImage> {
     let ppm = pdf_engine::pdf_worker_client::render_page(&SystemRunner, path, page, MAX_RENDER_DIMENSION).ok()?;
-    crop_cover_image(&ppm_to_rgb(&ppm)?, width)
+    ppm_to_rgb(&ppm)
 }
 
 fn median_cut_palette(mut colors: Vec<([u8; 3], u32)>) -> Vec<[u8; 3]> {
@@ -144,13 +125,14 @@ fn median_cut_palette(mut colors: Vec<([u8; 3], u32)>) -> Vec<[u8; 3]> {
         .collect()
 }
 
-/// PDF 첫 쪽(거의 빈 쪽이면 둘째 쪽)을 표지로 그린다. 그리지 못하면 `None`이다.
-pub fn render_pdf_cover(path: &Path, width: u32) -> Option<RgbImage> {
+/// PDF 첫 쪽(거의 빈 쪽이면 둘째 쪽)을 자르지 않고 표지로 그린다. 그리지 못하면 `None`이다.
+/// 등록한 커버는 1쪽 앞에 삽입되므로 1쪽이 곧 표지다.
+pub fn render_pdf_cover(path: &Path) -> Option<RgbImage> {
     static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _slot = SLOT.lock().unwrap_or_else(|error| error.into_inner());
-    let first = extract_first_page_jpeg(path).and_then(|image| crop_cover_image(&image, width)).or_else(|| render_pdf_cover_page(path, 1, width))?;
+    let first = extract_first_page_jpeg(path).filter(|image| image.width() > 0 && image.height() > 0).or_else(|| render_pdf_cover_page(path, 1))?;
     if is_mostly_blank_cover(&DynamicImage::ImageRgb8(first.clone()))
-        && let Some(second) = render_pdf_cover_page(path, 2, width)
+        && let Some(second) = render_pdf_cover_page(path, 2)
     {
         return Some(second);
     }
@@ -250,11 +232,6 @@ mod tests {
         assert_eq!(ppm_to_rgb(b"P6\n# poppler\n1 1\n255\r\n\x10\x20\x30").unwrap().get_pixel(0, 0).0, [16, 32, 48]);
         assert!(ppm_to_rgb(b"P5\n1 1\n255\n\x10").is_none(), "P6가 아닌 형식");
         assert!(ppm_to_rgb(b"P6\n1 1\n255").is_none(), "최댓값 뒤 구분자가 없다");
-    }
-
-    #[test]
-    fn crop_of_an_empty_render_has_no_cover() {
-        assert!(super::crop_cover_image(&RgbImage::new(0, 0), 300).is_none());
     }
 
     #[test]

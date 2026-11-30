@@ -667,8 +667,8 @@ mod cover_member_lookup {
     }
 
     #[test]
-    fn test_extract_cover_thumbnail_scales_tall_first_page_to_exact_cover_size() {
-        // 쪽 폭 66pt 의 세로로 긴 쪽은 Poppler 렌더 결과가 한 픽셀 어긋나도 썸네일 크기가 고정된다.
+    fn test_extract_cover_thumbnail_keeps_the_whole_tall_first_page() {
+        // 세로로 긴 쪽도 자르지 않고 비율을 지켜 줄인다. 렌더 결과가 한 픽셀 어긋날 수 있어 높이는 범위로 본다.
         let tmp = TempDir::new().unwrap();
         let pdf_path = tmp.path().join("tall.pdf");
         fs::write(&pdf_path, blank_pdf(66, 165)).unwrap();
@@ -677,8 +677,8 @@ mod cover_member_lookup {
 
         assert_eq!(image::guess_format(&data).unwrap(), image::ImageFormat::Jpeg);
         let thumb = image::load_from_memory(&data).unwrap();
-        // Rust round()는 동점에서 0에서 먼 쪽으로 반올림한다.
-        assert_eq!((thumb.width(), thumb.height()), (200, (200.0 / cover_manager::pdf_cover::COVER_ASPECT_RATIO).round() as u32));
+        assert_eq!(thumb.width(), 200);
+        assert!((497..=503).contains(&thumb.height()), "높이 {}", thumb.height());
     }
 
     #[test]
@@ -1094,35 +1094,39 @@ mod get_cover {
     }
 
     #[tokio::test]
-    async fn test_pdf_spread_uses_left_half_as_cover() {
+    async fn test_pdf_spread_keeps_the_whole_page() {
         let e = env();
         create_test_spread_pdf(&e.dir().join("test_category/spread.pdf"));
         use_doc(&e.es, "test_category/spread.pdf", "pdf");
 
         let response = e.manager.get_cover(109, None).await;
 
+        // 가로로 긴 쪽도 왼쪽 절반만 자르지 않는다. 왼쪽(빨강)과 오른쪽(파랑)이 모두 남는다.
         assert_eq!(response.status_code, 200);
         let img = decode(&response.body);
-        assert_eq!((img.width(), img.height()), (200, 267));
-        for x in [img.width() / 4, img.width() * 3 / 4] {
-            let (red, _green, blue) = pixel(&img, x, img.height() / 2);
-            assert!(red > blue, "x={x}: red={red}, blue={blue}");
-        }
+        assert_eq!((img.width(), img.height()), (200, 133));
+        let (red, _green, blue) = pixel(&img, img.width() / 4, img.height() / 2);
+        assert!(red > blue, "왼쪽: red={red}, blue={blue}");
+        let (red, _green, blue) = pixel(&img, img.width() * 3 / 4, img.height() / 2);
+        assert!(blue > red, "오른쪽: red={red}, blue={blue}");
     }
 
     #[tokio::test]
-    async fn test_pdf_webtoon_uses_top_cover_area() {
+    async fn test_pdf_webtoon_keeps_the_whole_page() {
         let e = env();
         create_test_webtoon_pdf(&e.dir().join("test_category/webtoon.pdf"));
         use_doc(&e.es, "test_category/webtoon.pdf", "pdf");
 
         let response = e.manager.get_cover(110, None).await;
 
+        // 세로로 긴 쪽도 위쪽만 자르지 않는다. 위(빨강)와 아래(파랑)가 모두 남는다.
         assert_eq!(response.status_code, 200);
         let img = decode(&response.body);
-        assert_eq!((img.width(), img.height()), (200, 300));
+        assert_eq!((img.width(), img.height()), (200, 800));
+        let (red, _green, blue) = pixel(&img, img.width() / 2, 10);
+        assert!(red > blue, "위: red={red}, blue={blue}");
         let (red, _green, blue) = pixel(&img, img.width() / 2, img.height() - 10);
-        assert!(red > blue, "red={red}, blue={blue}");
+        assert!(blue > red, "아래: red={red}, blue={blue}");
     }
 
     #[tokio::test]
