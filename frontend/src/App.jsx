@@ -10,6 +10,7 @@ import LatestBooks from "./LatestBooks";
 import ComicsView from "./ComicsView";
 import ViewSingle from "./ViewSingle";
 import Admin from "./Admin";
+import History from "./History";
 
 const BookEdit = lazy(() => import("./BookEdit"));
 const ComicsEdit = lazy(() => import("./ComicsEdit"));
@@ -64,6 +65,11 @@ export default function App() {
           <Route
             path="comics-latest"
             element={<LatestBooks contentType="comic" />}
+            errorElement={<ErrorPage />}
+          />
+          <Route
+            path="history"
+            element={<History />}
             errorElement={<ErrorPage />}
           />
           <Route

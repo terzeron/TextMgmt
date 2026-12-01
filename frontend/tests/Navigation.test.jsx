@@ -222,6 +222,64 @@ describe("Navigation Component", () => {
     });
   });
 
+  it("드롭다운의 기록을 누르면 /history 로 이동한다", async () => {
+    fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ status: "success", result: { role: "admin" } }),
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={["/book-view"]}>
+        <Routes>
+          <Route element={<Navigation />}>
+            <Route path="/book-view" element={<div>Book Page</div>} />
+            <Route path="/history" element={<div>History Page</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("관리");
+    fireEvent.click(container.querySelector(".dropdown-toggle"));
+    fireEvent.click(screen.getByText("기록"));
+
+    expect(await screen.findByText("History Page")).toBeDefined();
+  });
+
+  it("viewer 가 /history 로 들어와도 홈으로 돌려보내지 않는다", async () => {
+    fetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        status: "success",
+        result: { role: "viewer", name: "V" },
+      }),
+    });
+
+    Common.rawJsonGetReq.mockImplementation((url, resolve) => {
+      if (url.includes("hidden-categories")) {
+        resolve({ status: "success", result: [] });
+      }
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/history"]}>
+        <Routes>
+          <Route path="/history" element={<Navigation />}>
+            <Route index element={<div>History Outlet</div>} />
+          </Route>
+          <Route path="/" element={<div>Home Redirect</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // 숨김 카테고리 조회는 viewer 역할이 정해진 뒤에 일어난다.
+    await waitFor(() => {
+      expect(Common.rawJsonGetReq.mock.calls.some(([url]) => url.includes("hidden-categories"))).toBe(true);
+    });
+    expect(screen.getByText("History Outlet")).toBeDefined();
+    expect(screen.queryByText("Home Redirect")).toBeNull();
+  });
+
   it("performs search when keyword is entered and button clicked", async () => {
     fetch.mockResolvedValueOnce({
       ok: true,

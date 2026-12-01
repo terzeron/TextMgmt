@@ -470,6 +470,32 @@ fn test_latest_view_is_none_without_history() {
     assert_eq!(store.latest_view("nobody@example.com", "book").unwrap(), None);
 }
 
+#[test]
+fn test_recent_views_returns_one_users_type_newest_first_up_to_limit() {
+    let (store, _guard) = fixture();
+    let store = store.with_clock(Arc::new(StepClock(Mutex::new(1_000.0))));
+    store.record_view("a@example.com", "book", 1, "책 1", "소설").unwrap();
+    store.record_view("a@example.com", "book", 2, "책 2", "시").unwrap();
+    store.record_view("a@example.com", "book", 3, "책 3", "소설").unwrap();
+    store.record_view("a@example.com", "comic", 9, "만화", "웹툰").unwrap();
+    store.record_view("b@example.com", "book", 4, "남의 책", "소설").unwrap();
+
+    let views = store.recent_views("a@example.com", "book", 2).unwrap();
+
+    let ids: Vec<i64> = views.iter().map(|view| view.book_id).collect();
+    assert_eq!(ids, vec![3, 2]);
+    assert_eq!(views[1].title, "책 2");
+    assert_eq!(views[1].category, "시");
+    assert_eq!(views[1].viewed_at, 1_002);
+    assert_eq!(store.recent_views("b@example.com", "comic", 5).unwrap(), Vec::new());
+}
+
+#[test]
+fn test_recent_views_rejects_unknown_content_type() {
+    let (store, _guard) = fixture();
+    assert!(matches!(store.recent_views("a@example.com", "movie", 5), Err(ViewHistoryError::InvalidInput(_))));
+}
+
 /// 부를 때마다 1초씩 흐르는 시계. 같은 초에 기록한 이력의 순서를 고정한다.
 struct StepClock(Mutex<f64>);
 

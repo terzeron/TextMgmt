@@ -29,6 +29,10 @@ vi.mock("../src/ViewSingle", () => ({
   default: () => <div>ViewSingle route</div>,
 }));
 
+vi.mock("../src/History", () => ({
+  default: () => <div>History route</div>,
+}));
+
 vi.mock("../src/Admin", () => ({
   default: () => <div>Admin route</div>,
 }));
@@ -82,5 +86,15 @@ describe("App lazy routes", () => {
     );
 
     expect(await screen.findByText("Latest comics route")).toBeTruthy();
+  });
+
+  it("routes /history to recent history", async () => {
+    render(
+      <MemoryRouter initialEntries={["/history"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("History route")).toBeTruthy();
   });
 });

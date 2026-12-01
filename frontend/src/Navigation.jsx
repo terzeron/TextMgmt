@@ -518,6 +518,9 @@ export default function Navigation() {
                     )}
                   </Dropdown.Toggle>
                   <Dropdown.Menu>
+                    <Dropdown.Item onClick={() => navigate("/history")}>
+                      기록
+                    </Dropdown.Item>
                     <Dropdown.Item onClick={logout}>로그아웃</Dropdown.Item>
                   </Dropdown.Menu>
                 </Dropdown>
