@@ -31,6 +31,10 @@ describe('isViewerAllowedPath', () => {
         expect(isViewerAllowedPath('/comics-view/456')).toBe(true);
     });
 
+    it('/history 경로 허용', () => {
+        expect(isViewerAllowedPath('/history')).toBe(true);
+    });
+
     it('/viewer 하위 경로 허용', () => {
         expect(isViewerAllowedPath('/viewer/epub/1')).toBe(true);
     });

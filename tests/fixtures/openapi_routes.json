@@ -498,6 +498,13 @@
   ],
   [
     "GET",
+    "/view-history/recent",
+    [
+      "require_auth"
+    ]
+  ],
+  [
+    "GET",
     "/wake",
     []
   ],

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sysdeps::{Clock, EnvFn, SystemClock};
 
-use crate::{ConnectionProvider, DbConnection, DbError, DbValue, MysqlConfig, mysql_provider};
+use crate::{ConnectionProvider, DbConnection, DbError, DbValue, MysqlConfig, Row, mysql_provider};
 use common::UNIMPLEMENTED;
 
 /// 사용자·콘텐츠 유형별로 보관하는 최근 조회 건수. 초과분은 기록 시점에 정리하므로
@@ -59,13 +59,13 @@ const TRIM_SQL: &str = "
     )
 ";
 
-/// 한 사용자가 한 유형에서 가장 최근에 연 1건.
-const SELECT_LATEST_SQL: &str = "
-    SELECT book_id
+/// 한 사용자가 한 유형에서 최근에 연 순서로 N건.
+const SELECT_RECENT_SQL: &str = "
+    SELECT book_id, title, category, viewed_at
     FROM view_history
     WHERE email = ? AND content_type = ?
     ORDER BY viewed_at DESC, id DESC
-    LIMIT 1
+    LIMIT ?
 ";
 
 const SELECT_ALL_SQL: &str = "
@@ -181,7 +181,6 @@ impl ViewHistoryStore {
         let mut index: HashMap<String, usize> = HashMap::new();
         for row in &rows {
             let text = |key: &str| row.get(key).and_then(DbValue::as_str).unwrap_or("").to_string();
-            let number = |key: &str| row.get(key).and_then(DbValue::as_i64).unwrap_or(0);
             let email = text("email");
             let slot = *index.entry(email.clone()).or_insert_with(|| {
                 users.push(UserViews { email, ..UserViews::default() });
@@ -198,11 +197,11 @@ impl ViewHistoryStore {
                     continue;
                 }
             };
-            let viewed_at = number("viewed_at");
-            user.last_viewed_at = user.last_viewed_at.max(viewed_at);
+            let view = recent_view_from(row);
+            user.last_viewed_at = user.last_viewed_at.max(view.viewed_at);
             let bucket = if is_book { &mut user.book } else { &mut user.comic };
             if bucket.len() < limit {
-                bucket.push(RecentView { book_id: number("book_id"), title: text("title"), category: text("category"), viewed_at });
+                bucket.push(view);
             }
         }
 
@@ -213,14 +212,26 @@ impl ViewHistoryStore {
 
     /// 사용자 한 명이 한 유형(책 또는 만화)에서 마지막으로 연 책 ID. 이력이 없으면 `None`이다.
     pub fn latest_view(&self, email: &str, content_type: &str) -> Result<Option<i64>, ViewHistoryError> {
+        Ok(self.recent_views(email, content_type, 1)?.into_iter().next().map(|view| view.book_id))
+    }
+
+    /// 사용자 한 명이 한 유형(책 또는 만화)에서 최근에 연 순서로 많아야 `limit`건.
+    pub fn recent_views(&self, email: &str, content_type: &str, limit: usize) -> Result<Vec<RecentView>, ViewHistoryError> {
         if !CONTENT_TYPES.contains(&content_type) {
             return Err(ViewHistoryError::InvalidInput(format!("unknown content_type: {content_type}")));
         }
         let mut conn = self.get_connection()?;
-        let result = conn.fetch_one(SELECT_LATEST_SQL, &[email.into(), content_type.into()]);
+        let result = conn.fetch_all(SELECT_RECENT_SQL, &[email.into(), content_type.into(), (limit as i64).into()]);
         conn.close();
-        Ok(result?.and_then(|row| row.get("book_id").and_then(DbValue::as_i64)))
+        Ok(result?.iter().map(recent_view_from).collect())
     }
+}
+
+/// 이력 행 하나를 `RecentView`로 바꾼다. 빠진 칸은 빈 값이다.
+fn recent_view_from(row: &Row) -> RecentView {
+    let text = |key: &str| row.get(key).and_then(DbValue::as_str).unwrap_or("").to_string();
+    let number = |key: &str| row.get(key).and_then(DbValue::as_i64).unwrap_or(0);
+    RecentView { book_id: number("book_id"), title: text("title"), category: text("category"), viewed_at: number("viewed_at") }
 }
 
 /// 조회 이력 한 건.
@@ -273,6 +284,10 @@ pub trait ViewHistoryApi: Send + Sync {
     fn latest_view(&self, _email: &str, _content_type: &str) -> Result<Option<i64>, ViewHistoryError> {
         Err(ViewHistoryError::Storage(UNIMPLEMENTED.to_string()))
     }
+
+    fn recent_views(&self, _email: &str, _content_type: &str, _limit: usize) -> Result<Vec<RecentView>, ViewHistoryError> {
+        Err(ViewHistoryError::Storage(UNIMPLEMENTED.to_string()))
+    }
 }
 
 impl ViewHistoryApi for ViewHistoryStore {
@@ -286,6 +301,10 @@ impl ViewHistoryApi for ViewHistoryStore {
 
     fn latest_view(&self, email: &str, content_type: &str) -> Result<Option<i64>, ViewHistoryError> {
         ViewHistoryStore::latest_view(self, email, content_type)
+    }
+
+    fn recent_views(&self, email: &str, content_type: &str, limit: usize) -> Result<Vec<RecentView>, ViewHistoryError> {
+        ViewHistoryStore::recent_views(self, email, content_type, limit)
     }
 }
 
@@ -302,5 +321,6 @@ mod facade_tests {
         assert!(EmptyViewHistory.record_view("a@b", "book", 1, "title", "category").is_err());
         assert!(EmptyViewHistory.list_recent_views(5).is_err());
         assert!(EmptyViewHistory.latest_view("a@b", "book").is_err());
+        assert!(EmptyViewHistory.recent_views("a@b", "book", 5).is_err());
     }
 }

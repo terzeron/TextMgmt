@@ -20,7 +20,8 @@ use sha2::{Digest, Sha256};
 
 use super::{BookManager, BookResponse, MAX_CATEGORY_PAGE_SIZE};
 use book_model::book_metadata::Book;
-use cover_browse::{CoverEntry, CoverGroup, CoverStats, MISSING_TIME, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, rank_candidates, work_directory};
+pub use cover_browse::work_directory;
+use cover_browse::{CoverEntry, CoverGroup, CoverStats, MISSING_TIME, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, rank_candidates};
 use search_manager::{CoverFileHits, decode_category_cursor, encode_category_cursor};
 use sysdeps::FsOps;
 pub use uncovered_book_finder::{CoverBooksPager, CoverPage};

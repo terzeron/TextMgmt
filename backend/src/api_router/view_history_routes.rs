@@ -2,6 +2,7 @@
 //!
 //! 책 라우터는 루트, 만화 라우터는 `/comics` prefix에 붙으므로 경로는 `/books/view-history/{id}`와 `/comics/view-history/{id}`다.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Json;
@@ -16,7 +17,9 @@ use super::request_extractors::{ApiQuery, RequireAdmin, RequireAuth};
 use super::route_registry::Routes;
 use auth_manager::auth_service::Claims;
 use auth_manager::category_access_checker::is_hidden_category;
-use book_manager::book_metadata::BookLookupError;
+use book_manager::BookManagerApi;
+use book_manager::book_metadata::{Book, BookLookupError};
+use book_manager::cover_list::work_directory;
 use db::view_history_store::MAX_RECENT_VIEWS;
 
 pub(super) fn routes() -> Routes {
@@ -25,7 +28,11 @@ pub(super) fn routes() -> Routes {
         .post("/comics/view-history/{book_id}", &["require_auth"], record_comic_view)
         .get("/view-history", &["require_admin"], list_view_history)
         .get("/view-history/latest", &["require_auth"], latest_view)
+        .get("/view-history/recent", &["require_auth"], recent_views)
 }
+
+/// `/view-history/recent`가 유형마다 돌려주는 최대 항목 수.
+const RECENT_PAGE_SIZE: usize = 10;
 
 /// `book_id` 경로 값 검증. 정수가 아니면 422다.
 async fn record_book_view(State(deps): State<Arc<AppDeps>>, RequireAuth(payload): RequireAuth, Path(book_id): Path<String>) -> ApiResult<Json<Value>> {
@@ -87,7 +94,6 @@ async fn latest_view(State(deps): State<Arc<AppDeps>>, RequireAuth(payload): Req
 }
 
 /// 한 유형의 최근 조회 책. 보여 줄 수 없으면 `None`이다.
-/// 만화가 작품 디렉터리 안에 있으면 표지는 작품 대표 권(`cover`), 제목은 작품명(`display_title`)으로 싣는다. 링크 대상은 마지막에 본 권 그대로다.
 async fn latest_of(deps: &AppDeps, payload: &Claims, content_type: &str) -> ApiResult<Option<Value>> {
     let book_id = match deps.view_history().map_err(|e| e.to_string()).and_then(|store| store.latest_view(&payload.email, content_type).map_err(|e| e.to_string())) {
         Ok(Some(book_id)) => book_id,
@@ -99,29 +105,80 @@ async fn latest_of(deps: &AppDeps, payload: &Claims, content_type: &str) -> ApiR
     };
     let comics = content_type == "comic";
     let manager = manager_for(deps, comics)?;
+    let hidden = hidden_categories(deps, payload, comics)?;
+    let Some(book) = lookup_visible(manager.as_ref(), &hidden, book_id).await? else { return Ok(None) };
+    Ok(Some(cover_view(manager.as_ref(), &book, &hidden, comics).await))
+}
+
+/// 로그인한 사용자가 최근에 연 책과 만화를 유형마다 많아야 `RECENT_PAGE_SIZE`건, 최근순으로 돌려준다.
+/// 항목 모양은 `/view-history/latest`와 같다. 만화는 같은 작품의 여러 권을 마지막에 본 권 1건으로 합친다.
+async fn recent_views(State(deps): State<Arc<AppDeps>>, RequireAuth(payload): RequireAuth) -> ApiResult<Json<Value>> {
+    let book = recent_of(&deps, &payload, "book").await?;
+    let comic = recent_of(&deps, &payload, "comic").await?;
+    Ok(Json(json!({"status": "success", "result": {"book": book, "comic": comic}})))
+}
+
+/// 한 유형의 최근 조회 목록. 사라졌거나 숨김 카테고리인 책은 건너뛰고 뒤 항목으로 채운다.
+async fn recent_of(deps: &AppDeps, payload: &Claims, content_type: &str) -> ApiResult<Vec<Value>> {
+    let views = match deps.view_history().map_err(|e| e.to_string()).and_then(|store| store.recent_views(&payload.email, content_type, MAX_RECENT_VIEWS).map_err(|e| e.to_string())) {
+        Ok(views) => views,
+        Err(e) => {
+            log::error!("view_history_store.recent_views() failed: {e}");
+            return Err(ApiError::unavailable());
+        }
+    };
+    if views.is_empty() {
+        return Ok(Vec::new());
+    }
+    let comics = content_type == "comic";
+    let manager = manager_for(deps, comics)?;
+    let hidden = hidden_categories(deps, payload, comics)?;
+    let mut seen_works = HashSet::new();
+    let mut out = Vec::new();
+    for view in views {
+        if out.len() == RECENT_PAGE_SIZE {
+            break;
+        }
+        let Some(book) = lookup_visible(manager.as_ref(), &hidden, view.book_id).await? else { continue };
+        if comics {
+            // 작품 디렉터리가 아니면 권마다 따로 센다.
+            let key = work_directory(&book.category).map_or(format!("#{}", book.book_id), |(key, _)| key);
+            if !seen_works.insert(key) {
+                continue;
+            }
+        }
+        out.push(cover_view(manager.as_ref(), &book, &hidden, comics).await);
+    }
+    Ok(out)
+}
+
+/// 이력의 책을 다시 조회한다. 책이 사라졌거나 숨김 카테고리면 `None`이다. 그 밖의 조회 실패는 503이다.
+async fn lookup_visible(manager: &dyn BookManagerApi, hidden: &[String], book_id: i64) -> ApiResult<Option<Book>> {
     let book = match manager.get_book(book_id).await {
         Ok(book) => book,
         Err(BookLookupError::NotFound(_)) => return Ok(None),
         Err(e) => {
-            log::warn!("최근 조회 책을 찾지 못했다: content_type={content_type}, book_id={book_id}, {e}");
+            log::warn!("최근 조회 책을 찾지 못했다: book_id={book_id}, {e}");
             return Err(ApiError::unavailable());
         }
     };
-    let hidden = hidden_categories(deps, payload, comics)?;
-    if is_hidden_category(&book.category, &hidden) {
-        return Ok(None);
-    }
-    let mut view = json!(book_view(&book, manager.as_ref()));
+    Ok((!is_hidden_category(&book.category, hidden)).then_some(book))
+}
+
+/// 표지 표시용 책 정보.
+/// 만화가 작품 디렉터리 안에 있으면 표지는 작품 대표 권(`cover`), 제목은 작품명(`display_title`)으로 싣는다. 링크 대상은 이 권 그대로다.
+async fn cover_view(manager: &dyn BookManagerApi, book: &Book, hidden: &[String], comics: bool) -> Value {
+    let mut view = json!(book_view(book, manager));
     if comics {
-        match manager.get_work_cover(&book.category, &hidden).await {
+        match manager.get_work_cover(&book.category, hidden).await {
             Ok(Some((cover, work_name))) => {
-                view["cover"] = json!(book_view(&cover, manager.as_ref()));
+                view["cover"] = json!(book_view(&cover, manager));
                 view["display_title"] = json!(work_name);
             }
             Ok(None) => {}
-            // 작품 표지를 못 찾아도 마지막에 본 권의 표지로 보여 준다.
-            Err(e) => log::warn!("최근 조회 만화의 작품 표지를 찾지 못했다: book_id={book_id}, {e}"),
+            // 작품 표지를 못 찾아도 이 권의 표지로 보여 준다.
+            Err(e) => log::warn!("최근 조회 만화의 작품 표지를 찾지 못했다: book_id={}, {e}", book.book_id),
         }
     }
-    Ok(Some(view))
+    view
 }
