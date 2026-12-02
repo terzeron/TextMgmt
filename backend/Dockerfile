@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.95.0-slim-trixie AS builder
-ARG APT_REFRESH=0
-RUN : "apt refresh ${APT_REFRESH}" && \
-    apt-get update && apt-get upgrade -y && \
+# builder 단계는 최종 이미지에 남지 않는다. 날짜 키(APT_REFRESH)와 apt-get upgrade를 두면
+# 하루 첫 배포마다 이 레이어를 다시 만들어 약 53초가 든다. base image 갱신(--pull) 때만 다시 만든다.
+RUN apt-get update && \
     apt-get install -y --no-install-recommends build-essential cmake pkg-config libssl-dev libclang-dev libjpeg62-turbo-dev zlib1g-dev libfreetype6-dev libharfbuzz-dev libopenjp2-7-dev libfontconfig1-dev ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 

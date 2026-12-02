@@ -60,12 +60,13 @@ opt-level = 1
 
 # 개발 배포·리얼 배포·CI Docker 빌드가 모두 쓴다. QA한 실행 파일이 그대로 운영에 나간다.
 # 증분 빌드 시간을 줄이려고 crate 사이 LTO를 끄고(crate 안 thin LTO만 남는다)
-# codegen-units를 8로 나누고 증분 컴파일을 켠다. thin LTO + codegen-units 1일 때 backend 한 줄
-# 수정이 약 55~75초였다(그중 LTO 약 27초).
+# codegen-units를 16으로 나누고 증분 컴파일을 켠다. thin LTO + codegen-units 1일 때 backend 한 줄
+# 수정이 약 55~75초였다(그중 LTO 약 27초). codegen-units 8→16으로 backend 한 줄 수정이
+# 8.1~9.1초에서 5.9~6.4초가 됐고, callgrind 명령어 수 차이는 ±0.2% 안이었다(2026-12-02).
 [profile.release]
 opt-level = 3
 lto = false
-codegen-units = 8
+codegen-units = 16
 incremental = true
 panic = "unwind" # bookdoctor가 catch_unwind로 파서 panic을 격리한다
 strip = true
