@@ -468,7 +468,8 @@ impl ESManager {
     pub const LIST_SOURCE_FIELDS: [&'static str; 11] = es_client::LIST_SOURCE_FIELDS;
     /// 커버를 그릴 수 있는 형식.
     pub const COVER_FILE_TYPES: [&'static str; 2] = ["epub", "pdf"];
-    pub const REPRESENTATIVE_CANDIDATES: i64 = 5;
+    /// 작품마다 경로순으로 받는 대표 후보 수. 대표 권(첫 회차)과 대체 표지용 두 번째 권이다.
+    pub const REPRESENTATIVE_CANDIDATES: i64 = 2;
     /// summary 원문을 match로 넣으면 느려서 more_like_this로 상위 용어만 쓴다. 질의는 `es_client`가 만든다.
     pub const SIMILAR_SUMMARY_MAX_QUERY_TERMS: u32 = es_client::SIMILAR_SUMMARY_MAX_QUERY_TERMS;
     pub const SIMILAR_SUMMARY_MIN_DOC_FREQ: u32 = es_client::SIMILAR_SUMMARY_MIN_DOC_FREQ;

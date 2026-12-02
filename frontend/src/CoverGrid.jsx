@@ -106,8 +106,8 @@ function coverDisplayTitle(book) {
 
 /**
  * 커버 카드 한 장. 서버가 준 fallbacks는 같은 작품의 다른 권이다.
- * 대표 권의 커버를 못 받으면 다음 권으로 차례로 넘어가고, 링크도 보이는 권을 연다.
- * book.cover가 있으면 표지는 그 책(작품 대표 권)으로 그리고 링크는 book을 연다(첫 화면 최근 조회).
+ * 대표 권의 커버를 못 받으면 다음 권으로 차례로 넘어간다. 표지만 바뀌고 링크는 늘 book을 연다.
+ * book.cover가 있으면 표지는 그 책(작품 대표 권)으로 그린다(첫 화면 최근 조회).
  */
 export function CoverCard({ book, apiPrefix, viewBasePath }) {
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -118,14 +118,13 @@ export function CoverCard({ book, apiPrefix, viewBasePath }) {
   const shown = candidates[Math.min(candidateIndex, candidates.length - 1)];
   const hasNextCandidate = candidateIndex < candidates.length - 1;
   const displayTitle = coverDisplayTitle(book);
-  const linked = book.cover ? book : shown;
-  const category = linked.category || "_root";
+  const category = book.category || "_root";
   const fileType = shown.file_type || "";
   const coverSrc = coverSource(shown, apiPrefix);
   return (
     <a
       className="cover-grid-card"
-      href={`${viewBasePath}/${linked.book_id}?category=${encodeURIComponent(category)}`}
+      href={`${viewBasePath}/${book.book_id}?category=${encodeURIComponent(category)}`}
       target="_blank"
       rel="noopener noreferrer"
       title={displayTitle}

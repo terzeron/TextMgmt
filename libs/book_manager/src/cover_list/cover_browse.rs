@@ -11,17 +11,11 @@
 //! ES와 무관한 순수 로직만 둔다.
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
 use book_model::ignore_rules::IGNORED_DIR_NAMES;
-use regex::Regex;
 use serde_json::Value;
 
 use search_manager::CoverFileHit;
-
-/// 최신 만화 탭의 FIRST_INSTALLMENT_PATTERN과 같다. "1권", "01화"는 1권으로 본다.
-/// Rust `regex`는 lookahead가 없어서 뒤쪽 경계를 소비하는 그룹으로 바꿨다(일치 여부만 쓰므로 결과가 같다).
-static FIRST_INSTALLMENT_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^\d])0*1\s*(?:권|화)(?:$|[^\d])").expect("정규식"));
 
 pub const ROOT_CATEGORY: &str = book_model::book_metadata::ROOT_CATEGORY;
 /// ES가 desc 정렬에서 값 없는 문서에 주는 정렬값(missing: _last)과 같다.
@@ -146,13 +140,6 @@ pub fn work_directory(category: &str) -> Option<(String, String)> {
     numbered.then(|| (format!("{top}/{work}"), work.to_string()))
 }
 
-fn is_first_installment(source: &Value) -> bool {
-    let file_path = source.get("file_path").and_then(Value::as_str).unwrap_or("");
-    let file_name = file_path.rsplit('/').next().unwrap_or("");
-    let title = source.get("title").and_then(Value::as_str).unwrap_or("");
-    FIRST_INSTALLMENT_PATTERN.is_match(&format!("{title} {file_name}"))
-}
-
 /// 최신 만화 화면을 개별 파일 카테고리와 작품 묶음으로 나눈다. `숫자_이름/작품` 아래는 작품 하나로 묶고,
 /// 나머지 카테고리의 파일은 한 권씩 보인다. 묶음은 작품 안의 가장 최근 시각 기준 최신순이다.
 pub fn plan_latest_works(category_stats: &CoverStats, excluded: &[String]) -> (Vec<String>, Vec<CoverGroup>) {
@@ -173,17 +160,6 @@ pub fn plan_latest_works(category_stats: &CoverStats, excluded: &[String]) -> (V
     let mut sorted: Vec<CoverGroup> = groups.into_values().collect();
     sorted.sort_by_key(CoverGroup::rank);
     (file_categories, sorted)
-}
-
-/// 파일 경로순으로 받은 후보를 대표 권이 맨 앞에 오게 늘어놓는다. 1권을 우선하고, 없으면 맨 앞이 대표다.
-/// 나머지는 받은 순서를 지킨다. 대표 커버를 못 만들 때 화면이 이 순서로 대체한다.
-pub fn rank_candidates(hits: &[(i64, Value)]) -> Vec<(i64, Value)> {
-    let mut ranked = hits.to_vec();
-    if let Some(index) = ranked.iter().position(|hit| is_first_installment(&hit.1)) {
-        let representative = ranked.remove(index);
-        ranked.insert(0, representative);
-    }
-    ranked
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,7 +199,7 @@ mod tests {
 
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{CoverEntry, CoverFileHit, CoverGroup, CoverStats, MISSING_TIME, file_rank, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, rank_candidates, work_directory};
+    use super::{CoverEntry, CoverFileHit, CoverGroup, CoverStats, MISSING_TIME, file_rank, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, work_directory};
     use serde_json::{Value, json};
 
     /// {카테고리: 문서 수}를 ES 집계 결과 모양 (수, 수정 시각, 생성 시각)으로 바꾼다.
@@ -465,56 +441,6 @@ mod tests {
 
             assert!(files.is_empty());
             assert_eq!(keys(&groups), vec!["1_웹툰/가"]);
-        }
-    }
-
-    mod test_rank_candidates {
-        use super::*;
-
-        #[test]
-        fn test_prefers_first_installment() {
-            let hits = [(1, json!({"title": "작품 02권", "file_path": "d/작품 02권.pdf"})), (2, json!({"title": "작품 01권", "file_path": "d/작품 01권.pdf"}))];
-
-            assert_eq!(rank_candidates(&hits)[0].0, 2);
-        }
-
-        #[test]
-        fn test_does_not_confuse_numbers_that_merely_contain_one() {
-            let hits = [(1, json!({"title": "작품 11권", "file_path": "d/작품 11권.pdf"})), (2, json!({"title": "작품 21화", "file_path": "d/작품 21화.pdf"}))];
-
-            assert_eq!(rank_candidates(&hits)[0].0, 1);
-        }
-
-        #[test]
-        fn test_falls_back_to_first_candidate() {
-            let hits = [(7, json!({"title": "가", "file_path": "d/가.pdf"})), (8, json!({"title": "나", "file_path": "d/나.pdf"}))];
-
-            assert_eq!(rank_candidates(&hits)[0].0, 7);
-        }
-
-        #[test]
-        fn test_returns_none_without_candidates() {
-            assert!(rank_candidates(&[]).is_empty());
-        }
-
-        #[test]
-        fn test_keeps_the_rest_in_path_order_after_the_representative() {
-            let hits = [
-                (1, json!({"title": "작품 02화", "file_path": "d/작품 02화.pdf"})),
-                (2, json!({"title": "작품 03화", "file_path": "d/작품 03화.pdf"})),
-                (3, json!({"title": "작품 01화", "file_path": "d/작품 01화.pdf"})),
-            ];
-
-            let ids: Vec<i64> = rank_candidates(&hits).iter().map(|hit| hit.0).collect();
-
-            assert_eq!(ids, vec![3, 1, 2]);
-        }
-
-        #[test]
-        fn test_matches_on_file_name_when_title_lacks_installment() {
-            let hits = [(1, json!({"title": "작품", "file_path": "d/작품 02화.pdf"})), (2, json!({"title": "작품", "file_path": "d/작품 1화.pdf"}))];
-
-            assert_eq!(rank_candidates(&hits)[0].0, 2);
         }
     }
 
