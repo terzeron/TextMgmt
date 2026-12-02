@@ -1306,6 +1306,25 @@ describe("SimilarBooks", () => {
       });
     });
 
+    it("만화 번호_장르 디렉토리는 삭제 버튼을 막고 작품 디렉토리는 허용한다", async () => {
+      mockRawJsonGetReq.mockImplementation((url, resolve) => {
+        if (url.includes("similar-names")) {
+          resolve({ status: "success", result: [
+            { kind: "directory", id: "1_웹툰", category: "1_웹툰", label: "1_웹툰", score: 80, file_count: 2, page_count: 240, total_file_size: 10000 },
+            { kind: "directory", id: "1_웹툰/작품", category: "1_웹툰/작품", label: "1_웹툰/작품", score: 75, file_count: 1, page_count: 120, total_file_size: 5000 },
+          ] });
+        }
+      });
+
+      render(<SimilarBooks directoryName="1_웹툰" apiPrefix="/comics" />);
+      const genreDelete = await screen.findByRole("button", { name: "1_웹툰 삭제" });
+      expect(genreDelete.disabled).toBe(true);
+      expect(genreDelete.title).toBe("최상위·번호_장르 카테고리는 삭제할 수 없습니다");
+      const workDelete = screen.getByRole("button", { name: "1_웹툰/작품 삭제" });
+      expect(workDelete.disabled).toBe(false);
+      expect(workDelete.title).toBe("삭제");
+    });
+
     it("유사 이름 디렉토리 삭제 실패는 로그와 알림을 남기고 목록을 유지한다", async () => {
       mockRawJsonGetReq.mockImplementation((_url, resolve) => {
         resolve({ status: "success", result: [{

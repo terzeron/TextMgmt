@@ -1045,6 +1045,17 @@ describe("DirectoryEditPanel", () => {
     expect(screen.getByText("삭제").disabled).toBe(true);
   });
 
+  it("만화 번호_장르 디렉토리는 삭제 버튼을 막고 작품 디렉토리는 허용한다", () => {
+    const { unmount } = render(<DirectoryEditPanel {...props({ directory: { category: "1_웹툰", name: "1_웹툰" } })} />);
+    const deleteButton = screen.getByText("삭제");
+    expect(deleteButton.disabled).toBe(true);
+    expect(deleteButton.title).toBe("최상위·번호_장르 카테고리는 삭제할 수 없습니다");
+    unmount();
+
+    render(<DirectoryEditPanel {...props({ directory: { category: "1_웹툰", name: "1_웹툰" }, apiPrefix: "" })} />);
+    expect(screen.getByText("삭제").disabled).toBe(false);
+  });
+
   it("삭제 취소 시 요청하지 않고 삭제 성공을 부모에게 알린다", () => {
     const values = props();
     render(<DirectoryEditPanel {...values} />);

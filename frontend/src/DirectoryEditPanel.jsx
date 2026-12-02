@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Button, Card, Form, InputGroup } from "react-bootstrap";
 import { jsonPostReq, jsonPutReq, rawJsonGetReq } from "./Common";
+import { isProtectedComicCategory, PROTECTED_COMIC_CATEGORY_TITLE } from "./comicCategoryDeleteGuard";
 import Actions from "./Actions";
 import { CATEGORY_PAGE_SIZE } from "./useCategoryTree";
 
@@ -368,6 +369,8 @@ export default function DirectoryEditPanel({
     );
   };
 
+  const deleteProtected = isProtectedComicCategory(apiPrefix, directory.category);
+
   const deleteDirectory = () => {
     const confirmed = window.confirm(
       `"${directory.category}" 디렉토리와 하위 디렉토리의 모든 파일을 삭제할까요? 이 작업은 되돌릴 수 없습니다.`,
@@ -516,7 +519,8 @@ export default function DirectoryEditPanel({
             variant="outline-danger"
             className="btn-xs"
             onClick={deleteDirectory}
-            disabled={saving || isProcessing}
+            disabled={saving || isProcessing || deleteProtected}
+            title={deleteProtected ? PROTECTED_COMIC_CATEGORY_TITLE : undefined}
           >
             삭제
           </Button>
