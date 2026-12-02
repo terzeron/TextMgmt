@@ -437,16 +437,45 @@ async fn test_missing_file_is_reported() {
     assert!(e.es.deleted().is_empty());
 }
 
-#[tokio::test]
-async fn test_es_delete_failure_stops_before_reindexing() {
-    let e = fx::env(Opts::loader());
-    e.es.set_delete_result(false);
+/// 편집 요청이 재독 도중 버려져도(연결이 끊긴 경우) 기존 문서를 지우지 않고 재색인을 끝까지 한다.
+mod reindex_survives_a_dropped_request {
+    use super::{common, fx};
+    use common::file_reader_fakes::FnFileReader;
+    use fx::{Opts, with_deps};
+    use search_manager::Docs;
+    use serde_json::json;
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
 
-    let (result, error) = e.run_pages(&[3]).await;
+    #[tokio::test]
+    async fn test_a_request_dropped_during_reread_still_reindexes_without_deleting() {
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (entered_tx, release_rx) = (Mutex::new(entered_tx), Mutex::new(release_rx));
+        let reader = FnFileReader::new(move |_, _| {
+            entered_tx.lock().unwrap().send(()).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+            Docs::from([(1, json!({"category": "x", "title": "x", "author": "x", "file_path": "x", "file_type": "pdf", "file_size": 1, "page_count": 3}))])
+        });
+        let e = with_deps(fx::env(Opts::loader()), false, |d| d.with_file_reader(reader));
+        let entered = tokio::task::spawn_blocking(move || entered_rx.recv().unwrap());
 
-    assert!(result.is_none());
-    assert!(error_text(&error).contains("ES 문서 삭제 실패") && error_text(&error).contains("0_trash/book.pdf"), "{error:?}");
-    assert!(e.es.inserted().is_empty());
+        tokio::select! {
+            _ = e.bm.delete_pdf_pages(1, &[3], None, None, None, None) => panic!("재독이 끝나기 전에 편집 요청이 끝났다"),
+            _ = entered => {}
+        }
+        // 편집 요청 future는 위에서 버려졌다. 붙잡아 둔 재독을 풀어 준다.
+        release_tx.send(()).unwrap();
+        for _ in 0..500 {
+            if !e.es.inserted().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        assert_eq!(e.es.inserted().len(), 1, "버려진 요청의 재색인이 끝나지 않았다");
+        assert!(e.es.deleted().is_empty(), "재색인 전에 문서를 지웠다");
+    }
 }
 
 fn cyclic_pages_parent(doc: &mut Document) {

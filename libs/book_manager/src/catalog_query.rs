@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use std::sync::Arc;
 
-use super::{AddBookError, BookContent, BookManager, MAX_CATEGORY_PAGE_SIZE, MAX_LATEST_BOOK_COUNT};
+use super::{AddBookError, BookAdder, BookContent, BookManager, MAX_CATEGORY_PAGE_SIZE, MAX_LATEST_BOOK_COUNT};
 use book_model::book_metadata::{Book, BookLookupError, BookPage};
 use search_manager::{Docs, EsManagerApi, Hit, KeywordSearchArgs, PagedHits, SimilarDocsArgs, decode_category_cursor, encode_category_cursor};
 
@@ -154,27 +154,37 @@ impl BookManager {
 
     /// 문서를 색인한다. 문서가 하나일 때만 성공으로 본다. 새 book_id를 돌려준다.
     pub(crate) fn add_book_raw(&self, data: &Docs) -> Result<i64, AddBookError> {
-        if let Some(adder) = self.seams().book_adder {
-            return adder.add_book();
-        }
-        let exception = |e: search_manager::EsError| AddBookError::Exception(e.to_string());
-        let ids = self.es.insert(data).map_err(exception)?;
-        let [book_id] = ids[..] else {
-            return Err(AddBookError::Rejected(format!("can't add book '{}' to ElasticSearch", serde_json::to_string(data).unwrap_or_default())));
-        };
-        // 단일 문서 추가 후 즉시 검색되도록 한다.
-        self.es.refresh().map_err(exception)?;
-        Ok(book_id)
+        add_doc_raw(self.es.as_ref(), self.seams().book_adder, data)
     }
 
     /// 문서 하나를 색인한다. 성공하면 즉시 검색되도록 `refresh`한다.
     pub async fn add_book(&self, data: &Docs) -> Result<i64, String> {
         log::debug!("# add_book(data={} docs)", data.len());
-        self.add_book_raw(data).map_err(|error| match error {
-            AddBookError::Rejected(message) => message,
-            AddBookError::Exception(e) => format!("can't add book '{}' to ElasticSearch: {e}", serde_json::to_string(data).unwrap_or_default()),
-        })
+        add_doc(self.es.as_ref(), self.seams().book_adder, data)
     }
+}
+
+/// `add_book_raw`의 본체. blocking 작업 안에서도 부를 수 있게 `BookManager` 없이 쓴다.
+fn add_doc_raw(es: &dyn EsManagerApi, adder: Option<Arc<dyn BookAdder>>, data: &Docs) -> Result<i64, AddBookError> {
+    if let Some(adder) = adder {
+        return adder.add_book();
+    }
+    let exception = |e: search_manager::EsError| AddBookError::Exception(e.to_string());
+    let ids = es.insert(data).map_err(exception)?;
+    let [book_id] = ids[..] else {
+        return Err(AddBookError::Rejected(format!("can't add book '{}' to ElasticSearch", serde_json::to_string(data).unwrap_or_default())));
+    };
+    // 단일 문서 추가 후 즉시 검색되도록 한다.
+    es.refresh().map_err(exception)?;
+    Ok(book_id)
+}
+
+/// `add_book`의 본체. 오류를 화면에 보일 문구로 바꾼다.
+pub(crate) fn add_doc(es: &dyn EsManagerApi, adder: Option<Arc<dyn BookAdder>>, data: &Docs) -> Result<i64, String> {
+    add_doc_raw(es, adder, data).map_err(|error| match error {
+        AddBookError::Rejected(message) => message,
+        AddBookError::Exception(e) => format!("can't add book '{}' to ElasticSearch: {e}", serde_json::to_string(data).unwrap_or_default()),
+    })
 }
 
 /// 유사 문서 검색 인자. 요약은 앞 3500자만 쓴다.
