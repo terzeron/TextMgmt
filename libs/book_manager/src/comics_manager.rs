@@ -45,6 +45,25 @@ fn env_flag_enabled(env: EnvFn, name: &str) -> bool {
     matches!(env(name).unwrap_or_default().trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on")
 }
 
+/// 만화 루트와 바로 아래 `번호_장르` 카테고리(`1_웹툰`, `0_trash` 등)는 지우지 못하게 한다.
+/// `./1_웹툰`, `1_웹툰/`처럼 같은 디렉터리를 가리키는 표기도 막는다. 빈 이름은 안쪽 검증이 거른다.
+fn reject_protected_comics_category(category: &str) -> Result<(), String> {
+    if category.is_empty() {
+        return Ok(());
+    }
+    let parts: Vec<&str> = category.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
+    match parts.as_slice() {
+        [] => Err("최상위 디렉토리는 삭제할 수 없습니다".to_string()),
+        [name] if is_numbered_genre(name) => Err(format!("번호_장르 카테고리는 삭제할 수 없습니다: {name}")),
+        _ => Ok(()),
+    }
+}
+
+/// `숫자_이름` 모양인지 본다.
+fn is_numbered_genre(name: &str) -> bool {
+    name.split_once('_').is_some_and(|(number, genre)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && !genre.is_empty())
+}
+
 pub struct ComicsManager {
     inner: BookManager,
     path_prefix: PathBuf,
@@ -212,9 +231,11 @@ impl BookManagerApi for ComicsManager {
         BookManagerApi::rename_category(&self.inner, old, new).await
     }
     async fn delete_category(&self, category: &str, delete_files: bool) -> Result<CategoryDeletion, String> {
+        reject_protected_comics_category(category)?;
         BookManagerApi::delete_category(&self.inner, category, delete_files).await
     }
     async fn preview_delete_category(&self, category: &str) -> Result<CategoryDeletePreview, String> {
+        reject_protected_comics_category(category)?;
         BookManagerApi::preview_delete_category(&self.inner, category).await
     }
     async fn preview_insert_image(&self, url: &str) -> Result<Vec<u8>, String> {

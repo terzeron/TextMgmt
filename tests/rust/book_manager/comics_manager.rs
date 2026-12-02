@@ -240,6 +240,43 @@ mod api_adapter {
         assert!(tmp.path().join("1_source/book.txt").is_file());
     }
 
+    /// 만화 루트와 바로 아래 `번호_장르` 카테고리는 지울 수 없다. 파일 삭제·ES만 삭제·미리보기 모두 막는다.
+    #[tokio::test]
+    async fn test_delete_category_rejects_comics_root_and_numbered_genre_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("1_웹툰/작품")).unwrap();
+        std::fs::create_dir(tmp.path().join("0_trash")).unwrap();
+        let manager = ComicsManager::with_deps(BookManagerDeps::new(tmp.path().to_path_buf(), FakeEsManager::new()));
+
+        for category in ["1_웹툰", "0_trash", "1_웹툰/", "./1_웹툰", "1_웹툰/.", "12_미분류", ".", "./", "/"] {
+            for delete_files in [true, false] {
+                let error = BookManagerApi::delete_category(&manager, category, delete_files).await.unwrap_err();
+                assert!(error.contains("삭제할 수 없습니다"), "{category} {delete_files}: {error}");
+            }
+            let error = BookManagerApi::preview_delete_category(&manager, category).await.unwrap_err();
+            assert!(error.contains("삭제할 수 없습니다"), "{category}: {error}");
+        }
+        assert!(tmp.path().join("1_웹툰/작품").is_dir());
+        assert!(tmp.path().join("0_trash").is_dir());
+    }
+
+    /// 번호_장르 아래 작품 디렉토리와 번호가 없는 최상위 디렉토리는 그대로 지울 수 있다.
+    #[tokio::test]
+    async fn test_delete_category_allows_work_dirs_and_unnumbered_top_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("1_웹툰/작품")).unwrap();
+        std::fs::create_dir(tmp.path().join("임시")).unwrap();
+        std::fs::create_dir(tmp.path().join("_x")).unwrap();
+        let manager = ComicsManager::with_deps(BookManagerDeps::new(tmp.path().to_path_buf(), FakeEsManager::new()));
+
+        for category in ["1_웹툰/작품", "임시", "_x"] {
+            BookManagerApi::preview_delete_category(&manager, category).await.unwrap();
+            BookManagerApi::delete_category(&manager, category, true).await.unwrap();
+            assert!(!tmp.path().join(category).exists(), "{category}");
+        }
+        assert!(tmp.path().join("1_웹툰").is_dir());
+    }
+
     #[tokio::test]
     async fn comics_book_manager_api_forwards_shared_operations_to_its_inner_manager() {
         let tmp = tempfile::tempdir().unwrap();
