@@ -54,7 +54,8 @@ async fn test_deletes_pages_and_keeps_original_in_trash() {
     assert_eq!(widths(&e.pdf), [100, 102, 104]);
     let backup = e.root.join("0_trash").join("book.pdf");
     assert_eq!(fs::read(&backup).unwrap(), original);
-    assert_eq!(e.es.deleted(), vec![1]);
+    // 재색인은 같은 ID로 덮어쓴다. 지웠다가 다시 넣지 않는다.
+    assert!(e.es.deleted().is_empty());
     let calls = e.es.inserted();
     assert_eq!(calls.len(), 1);
     let indexed = &calls[0][&1];
@@ -142,7 +143,7 @@ async fn test_order_rearranges_pages_and_keeps_original_in_trash() {
         assert!(result.remaining_pages == 5 && result.backup == "0_trash/book.pdf", "order={order:?}: {result:?}");
         assert_eq!(widths(&e.pdf), expected, "order={order:?}");
         assert_eq!(fs::read(e.root.join("0_trash").join("book.pdf")).unwrap(), original, "order={order:?}");
-        assert_eq!(e.es.deleted(), vec![1], "order={order:?}");
+        assert!(e.es.deleted().is_empty(), "order={order:?}");
     }
 }
 
@@ -189,7 +190,8 @@ async fn test_crop_keeps_only_the_given_region() {
     assert_approx(img.box_w, 50.0, "box_w");
     assert!(img.center[2] > 200 && img.center[0] < 60, "{:?}", img.center); // 오른쪽(파랑)만 남았다
     assert_eq!(first_image_size(&e.pdf, 1), (100, 60)); // 다른 쪽은 그대로
-    assert_eq!(e.es.deleted(), vec![1]);
+    // 재색인은 같은 ID로 덮어쓴다. 지웠다가 다시 넣지 않는다.
+    assert!(e.es.deleted().is_empty());
 }
 
 #[tokio::test]
@@ -336,7 +338,8 @@ async fn test_split_replaces_the_page_with_first_then_second() {
     assert!(second.center[0] > 200 && second.center[2] < 60, "{:?}", second.center); // 3쪽: 빨강
     assert_eq!(first_image_size(&e.pdf, 1), (100, 60)); // 앞의 쪽은 그대로
     assert_eq!(first_image_size(&e.pdf, 5), (100, 60)); // 뒤의 쪽은 한 칸 밀렸다
-    assert_eq!(e.es.deleted(), vec![1]);
+    // 재색인은 같은 ID로 덮어쓴다. 지웠다가 다시 넣지 않는다.
+    assert!(e.es.deleted().is_empty());
 }
 
 #[tokio::test]
@@ -440,7 +443,8 @@ async fn test_insert_adds_an_image_page_before_the_given_page() {
     assert!(down[0] > 180 && down[2] < 80, "{down:?}"); // 아래쪽: 노랑
     assert_eq!(first_image_size(&e.pdf, 3), (100, 60)); // 원본 2쪽은 한 칸 밀렸다
     assert_eq!(first_image_size(&e.pdf, 1), (100, 60));
-    assert_eq!(e.es.deleted(), vec![1]);
+    // 재색인은 같은 ID로 덮어쓴다. 지웠다가 다시 넣지 않는다.
+    assert!(e.es.deleted().is_empty());
 }
 
 #[tokio::test]

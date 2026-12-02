@@ -115,8 +115,10 @@ impl BookManager {
                 }
             }
         }
-        let (reader, root, es, remaining) = (self.reader(), self.path_prefix.clone(), self.es.clone(), result.remaining_pages);
-        let data = tokio::task::spawn_blocking(move || -> Result<Docs, String> {
+        // 재독과 재색인은 한 blocking 작업에서 끝낸다. 요청이 중간에 끊겨 이 future가 버려져도 작업은 끝까지 간다.
+        // 같은 ID로 덮어쓰므로 미리 지우지 않는다. 지웠다가 재색인 전에 끊기면 문서가 색인에서 사라진다.
+        let (reader, root, es, adder, remaining) = (self.reader(), self.path_prefix.clone(), self.es.clone(), self.seams().book_adder, result.remaining_pages);
+        let reindex = tokio::task::spawn_blocking(move || -> Result<(), String> {
             let docs = reader.try_read_file(&path, Some(&root), false).map_err(|e| format!("{e:?}"))?;
             if docs.len() != 1 {
                 return Err("재색인할 문서를 읽지 못했습니다".into());
@@ -130,22 +132,14 @@ impl BookManager {
             }
             doc["page_count"] = json!(remaining);
             doc["file_size"] = json!(std::fs::metadata(&path).map_err(io_error)?.len());
-            if !es.delete(book_id).map_err(|e| e.to_string())? {
-                return Err("ES 문서 삭제 실패".into());
+            match crate::catalog_query::add_doc(es.as_ref(), adder, &Docs::from([(book_id, doc)]))? {
+                id if id == book_id => Ok(()),
+                _ => Err("ES 재색인 실패".into()),
             }
-            Ok(Docs::from([(book_id, doc)]))
         })
         .await
         .map_err(|e| e.to_string())
         .and_then(|v| v);
-        let reindex = match data {
-            Err(error) => Err(error),
-            Ok(data) => match self.add_book(&data).await {
-                Ok(id) if id == book_id => Ok(()),
-                Ok(_) => Err("ES 재색인 실패".into()),
-                Err(error) => Err(error),
-            },
-        };
         if let Err(error) = reindex {
             return Err(format!("페이지는 삭제되었으나 색인 갱신에 실패했습니다. 원본은 {} 에 있습니다: {error}", result.backup));
         }

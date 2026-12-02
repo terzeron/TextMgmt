@@ -19,7 +19,8 @@ async fn removes_original_page_numbers_and_reindexes_same_id() {
     assert_eq!(widths(&e.pdf), [100, 102, 104]);
     assert_eq!(fs::read(e.backup()).unwrap(), original);
     e.es.with(|s| {
-        assert_eq!(s.deleted, [1]);
+        // 같은 ID로 덮어쓴다. 지웠다가 다시 넣지 않는다.
+        assert!(s.deleted.is_empty());
         let doc = &s.inserted[0][&1];
         assert_eq!(doc["page_count"], 3);
         assert_eq!(doc["file_size"], fs::metadata(&e.pdf).unwrap().len());
