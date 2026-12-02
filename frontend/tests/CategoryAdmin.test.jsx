@@ -1915,11 +1915,25 @@ describe("CategoryAdmin", () => {
     ).toBe(false);
   });
 
+  it("만화 관리 탭은 번호_장르 카테고리 삭제 버튼을 막는다", async () => {
+    setupMockResponses(CATEGORIES_RESPONSE, MISMATCH_RESPONSE_EMPTY, { apiPrefix: "/comics" });
+    render(<CategoryAdmin contentType="comic" />);
+    await waitFor(() => {
+      expect(screen.getByText("1_fiction")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("1_fiction"));
+
+    const deleteBtn = screen.getByTitle("최상위·번호_장르 카테고리는 삭제할 수 없습니다");
+    expect(deleteBtn.disabled).toBe(true);
+    expect(screen.queryByTitle("디렉토리 삭제")).toBeNull();
+  });
+
   it("만화 관리 탭도 /comics 경로로 삭제 건수를 가져온다", async () => {
-    setupMockResponses(CATEGORIES_RESPONSE, MISMATCH_RESPONSE_EMPTY, {
+    setupMockResponses({ ...CATEGORIES_RESPONSE, 작품모음: 7 }, MISMATCH_RESPONSE_EMPTY, {
       apiPrefix: "/comics",
       deletePreviewResult: {
-        category: "1_fiction",
+        category: "작품모음",
         directory_count: 1,
         file_count: 7,
         es_count: 7,
@@ -1927,10 +1941,10 @@ describe("CategoryAdmin", () => {
     });
     render(<CategoryAdmin contentType="comic" />);
     await waitFor(() => {
-      expect(screen.getByText("1_fiction")).toBeTruthy();
+      expect(screen.getByText("작품모음")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByText("1_fiction"));
+    fireEvent.click(screen.getByText("작품모음"));
     fireEvent.click(screen.getByTitle("디렉토리 삭제"));
 
     const modal = await screen.findByRole("dialog");
@@ -1938,7 +1952,7 @@ describe("CategoryAdmin", () => {
       await within(modal).findByText(/하위 디렉토리 1개와 파일 7개/),
     ).toBeTruthy();
     expect(mockJsonGetReq).toHaveBeenCalledWith(
-      "/comics/category-delete-preview?category=1_fiction",
+      `/comics/category-delete-preview?category=${encodeURIComponent("작품모음")}`,
       null,
       expect.any(Function),
       expect.any(Function),

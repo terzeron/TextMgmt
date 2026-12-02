@@ -5,6 +5,7 @@ import "bootstrap/dist/css/bootstrap.min.css";
 import { useEffect, useState, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import { jsonDeleteReq, jsonPostReq, rawJsonGetReq } from "./Common";
+import { isProtectedComicCategory, PROTECTED_COMIC_CATEGORY_TITLE } from "./comicCategoryDeleteGuard";
 
 import { Card, Button, Spinner } from "react-bootstrap";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -337,9 +338,9 @@ export default function SimilarBooks({
                         onClick={() => item.kind === "directory"
                           ? handleDeleteDirectory(item.category, item.label)
                           : handleDelete(item.id, item.label)}
-                        disabled={deletingId !== null}
+                        disabled={deletingId !== null || (item.kind === "directory" && isProtectedComicCategory(apiPrefix, item.category))}
                         aria-label={`${item.label} 삭제`}
-                        title="삭제"
+                        title={item.kind === "directory" && isProtectedComicCategory(apiPrefix, item.category) ? PROTECTED_COMIC_CATEGORY_TITLE : "삭제"}
                         style={{ marginLeft: "4px" }}
                       >
                         <FontAwesomeIcon icon={isDeleting ? faSpinner : faTrash} spin={isDeleting} />

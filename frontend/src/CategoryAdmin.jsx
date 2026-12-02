@@ -40,6 +40,7 @@ import Box from "@mui/material/Box";
 import clsx from "clsx";
 
 import { jsonGetReq, jsonPostReq, jsonPutReq, jsonDeleteReq } from "./Common";
+import { isProtectedComicCategory, PROTECTED_COMIC_CATEGORY_TITLE } from "./comicCategoryDeleteGuard";
 import {
   formatErrorMessage,
   getReloadRemainingCount,
@@ -508,6 +509,7 @@ export default function CategoryAdmin({
   const editBasePath = contentType === "comic" ? "/comics-edit" : "/book-edit";
   const contentLabel = contentType === "comic" ? "만화" : "책";
   const isRootCategory = selectedCategory === "_root";
+  const isDeleteProtected = isRootCategory || isProtectedComicCategory(apiPrefix, selectedCategory);
   const mismatchReloadTargetCategory = reloadAllMismatches
     ? ""
     : selectedCategory || selectedMismatch?.category || "";
@@ -2200,12 +2202,14 @@ export default function CategoryAdmin({
                     <Button
                       variant="outline-danger"
                       size="sm"
-                      disabled={saving || isRootCategory}
+                      disabled={saving || isDeleteProtected}
                       onClick={() => setShowDeleteModal(true)}
                       title={
                         isRootCategory
                           ? "최상위 디렉토리는 삭제할 수 없습니다"
-                          : "디렉토리 삭제"
+                          : isDeleteProtected
+                            ? PROTECTED_COMIC_CATEGORY_TITLE
+                            : "디렉토리 삭제"
                       }
                     >
                       디렉토리 삭제 <FontAwesomeIcon icon={faTrash} />
