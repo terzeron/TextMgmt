@@ -124,7 +124,7 @@ async fn comics_latest_pages_one_card_per_work_with_fallbacks() {
     es.with(|s| {
         s.cover_stats = [("1_웹툰/작품".to_string(), (51, 300.0, 0.0)), ("1_웹툰".to_string(), (1, 100.0, 0.0))].into();
         s.cover_files = CoverFileHits { hits: vec![CoverFileHit::new(30, doc("1_웹툰"), vec![json!(100), json!(0), json!("public/book.pdf")])], total: 1 };
-        s.group_representatives = [("1_웹툰/작품".to_string(), vec![(2, episode(2)), (1, episode(1))])].into();
+        s.group_representatives = [("1_웹툰/작품".to_string(), vec![(1, episode(1)), (2, episode(2)), (3, episode(3))])].into();
     });
     let client = client(es.clone(), "viewer", true);
 
@@ -139,6 +139,8 @@ async fn comics_latest_pages_one_card_per_work_with_fallbacks() {
     assert_eq!(result[0]["display_title"], "작품");
     assert_eq!(result[0]["fallbacks"][0]["book_id"], 2);
     assert_eq!(result[0]["fallbacks"][0]["file_path"], "1_웹툰/작품/작품 2화.pdf");
+    // 대체 표지는 경로순 두 번째 권 하나뿐이다.
+    assert_eq!(result[0]["fallbacks"].as_array().unwrap().len(), 1);
     // 화면이 표지 URL에 붙이는 서버 표지 캐시 버전을 대표 권과 대체 권 모두에 싣는다.
     let version = book_manager::BookManager::COVER_CACHE_VERSION;
     assert_eq!(result[0]["cover_version"], version);

@@ -157,7 +157,7 @@ mod cover_member_lookup {
     fn cover_fixture() -> CoverFixture {
         let files = vec![(cover_doc("A/가.epub", "가", "A", "epub"), 400), (cover_doc("A/다.pdf", "다", "A", "pdf"), 200)];
         let reps = HashMap::from([
-            ("A/나작품".to_string(), vec![cover_doc("A/나작품/나작품 02권.pdf", "나작품 02권", "A/나작품", "pdf"), cover_doc("A/나작품/나작품 01권.pdf", "나작품 01권", "A/나작품", "pdf")]),
+            ("A/나작품".to_string(), vec![cover_doc("A/나작품/나작품 01권.pdf", "나작품 01권", "A/나작품", "pdf"), cover_doc("A/나작품/나작품 02권.pdf", "나작품 02권", "A/나작품", "pdf")]),
             ("A/라작품".to_string(), vec![cover_doc("A/라작품/라작품 1권.pdf", "라작품 1권", "A/라작품", "pdf")]),
         ]);
         let stats = HashMap::from([("A".to_string(), (2, 400.0, 0.0)), ("A/나작품".to_string(), (12, 300.0, 0.0)), ("A/라작품".to_string(), (1, 100.0, 0.0))]);
@@ -371,17 +371,17 @@ mod cover_member_lookup {
 
         let page = manager.get_cover_books_paged(page(Some("A"), 10, None, &[])).await.unwrap();
 
-        // 나작품 대표는 01권(901)이고 02권(900)이 대체 후보다. 후보가 하나뿐인 라작품과 단독 파일은 대체가 없다.
+        // 나작품 대표는 경로순 첫 권인 01권(900)이고 02권(901)이 대체 후보다. 후보가 하나뿐인 라작품과 단독 파일은 대체가 없다.
         let fallback_titles: Vec<(i64, Vec<String>)> = {
             let mut list: Vec<(i64, Vec<String>)> = page.fallbacks.iter().map(|(id, books)| (*id, books.iter().map(|b| b.title.clone()).collect())).collect();
             list.sort();
             list
         };
-        assert_eq!(fallback_titles, vec![(901, strings(&["나작품 02권"]))]);
+        assert_eq!(fallback_titles, vec![(900, strings(&["나작품 02권"]))]);
     }
 
     #[tokio::test]
-    async fn test_get_cover_books_paged_caps_fallbacks_at_three() {
+    async fn test_get_cover_books_paged_caps_fallbacks_at_one() {
         let tmp = TempDir::new().unwrap();
         let docs: Vec<Value> = (1..=5).map(|n| cover_doc(&format!("A/작품/작품 {n:02}화.pdf"), &format!("작품 {n:02}화"), "A/작품", "pdf")).collect();
         let reps = HashMap::from([("A/작품".to_string(), docs)]);
@@ -392,27 +392,28 @@ mod cover_member_lookup {
         let page = manager.get_cover_books_paged(page(Some("A"), 10, None, &[])).await.unwrap();
 
         let titles: Vec<String> = page.fallbacks[&900].iter().map(|b| b.title.clone()).collect();
-        assert_eq!(titles, strings(&["작품 02화", "작품 03화", "작품 04화"]));
+        assert_eq!(titles, strings(&["작품 02화"]));
     }
 
     // ---- 최신 만화(작품 묶음) ----
 
     const WORK: &str = "1_웹툰/곤륜마협";
 
+    /// 일련번호를 네 자리로 맞춘 회차 파일. 경로순이 곧 일련번호순이다.
     fn episode(n: u32) -> Value {
-        cover_doc(&format!("{WORK}/곤륜마협 {n}화.pdf"), &format!("곤륜마협 {n}화"), WORK, "pdf")
+        cover_doc(&format!("{WORK}/{n:04}. 곤륜마협 {n}화.pdf"), &format!("곤륜마협 {n}화"), WORK, "pdf")
     }
 
-    /// 작품 곤륜마협(최근 300)과 1_웹툰 직속 단편(수정 400). 대표 후보는 경로순으로 10화, 1화, 2화다(ID 900~902).
+    /// 작품 곤륜마협(최근 300)과 1_웹툰 직속 단편(수정 400). 대표 후보는 경로순으로 0화, 1화, 2화다(ID 900~902).
     fn latest_fixture() -> CoverFixture {
         let files = vec![(cover_doc("1_웹툰/단편.pdf", "단편", "1_웹툰", "pdf"), 400)];
-        let reps = HashMap::from([(WORK.to_string(), vec![episode(10), episode(1), episode(2)])]);
+        let reps = HashMap::from([(WORK.to_string(), vec![episode(0), episode(1), episode(2)])]);
         let stats = HashMap::from([(WORK.to_string(), (51, 300.0, 0.0)), ("1_웹툰".to_string(), (1, 400.0, 0.0))]);
         (files, reps, stats)
     }
 
     #[tokio::test]
-    async fn test_get_latest_comic_covers_groups_works_and_picks_the_first_installment() {
+    async fn test_get_latest_comic_covers_groups_works_and_picks_the_earliest_path() {
         let tmp = TempDir::new().unwrap();
         let (files, reps, stats) = latest_fixture();
         let (es, calls) = fake_cover_es(&stats, &files, &reps);
@@ -420,9 +421,10 @@ mod cover_member_lookup {
 
         let page = manager.get_latest_comic_covers(page(None, 10, None, &["hidden"])).await.unwrap();
 
-        assert_eq!(titles(&page.items), pairs(&[("단편", ""), ("곤륜마협 1화", "곤륜마협")]));
-        let fallbacks: Vec<String> = page.fallbacks[&901].iter().map(|b| b.title.clone()).collect();
-        assert_eq!(fallbacks, strings(&["곤륜마협 10화", "곤륜마협 2화"]));
+        // 1화가 있어도 경로순 첫 권인 0화가 대표이고, 대체 표지는 다음 권 하나다.
+        assert_eq!(titles(&page.items), pairs(&[("단편", ""), ("곤륜마협 0화", "곤륜마협")]));
+        let fallbacks: Vec<String> = page.fallbacks[&900].iter().map(|b| b.title.clone()).collect();
+        assert_eq!(fallbacks, strings(&["곤륜마협 1화"]));
         assert_eq!(page.total, Some(2));
         assert_eq!(page.next_cursor, None);
         let calls = calls.lock().unwrap();
@@ -443,12 +445,12 @@ mod cover_member_lookup {
         let second = manager.get_latest_comic_covers(page(None, 1, first.next_cursor.as_deref(), &[])).await.unwrap();
 
         assert_eq!(titles(&first.items), pairs(&[("단편", "")]));
-        assert_eq!(titles(&second.items), pairs(&[("곤륜마협 1화", "곤륜마협")]));
+        assert_eq!(titles(&second.items), pairs(&[("곤륜마협 0화", "곤륜마협")]));
         assert_eq!(second.next_cursor, None);
     }
 
     #[tokio::test]
-    async fn test_get_latest_comic_covers_drops_a_malformed_fallback_only() {
+    async fn test_get_latest_comic_covers_drops_a_malformed_fallback_without_replacing_it() {
         let tmp = TempDir::new().unwrap();
         let mut broken = episode(2);
         broken.as_object_mut().unwrap().remove("category");
@@ -459,12 +461,13 @@ mod cover_member_lookup {
 
         let page = manager.get_latest_comic_covers(page(None, 10, None, &[])).await.unwrap();
 
-        let fallbacks: Vec<i64> = page.fallbacks[&900].iter().map(|b| b.book_id).collect();
-        assert_eq!(fallbacks, vec![902]);
+        // 대체 후보는 두 번째 권뿐이다. 그 문서가 깨졌으면 세 번째 권으로 넘어가지 않는다.
+        assert_eq!(titles(&page.items), pairs(&[("곤륜마협 1화", "곤륜마협")]));
+        assert!(!page.fallbacks.contains_key(&900));
     }
 
     #[tokio::test]
-    async fn test_get_work_cover_returns_the_first_installment_and_work_name() {
+    async fn test_get_work_cover_returns_the_earliest_path_and_work_name() {
         let tmp = TempDir::new().unwrap();
         let (files, reps, stats) = latest_fixture();
         let (es, calls) = fake_cover_es(&stats, &files, &reps);
@@ -472,7 +475,7 @@ mod cover_member_lookup {
 
         let (book, name) = manager.get_work_cover(&format!("{WORK}/외전"), &strings(&["hidden"])).await.unwrap().expect("작품 대표 권");
 
-        assert_eq!((book.title.as_str(), name.as_str()), ("곤륜마협 1화", "곤륜마협"));
+        assert_eq!((book.title.as_str(), name.as_str()), ("곤륜마협 0화", "곤륜마협"));
         let calls = calls.lock().unwrap();
         assert_eq!(calls.reps[0].keys, strings(&[WORK]));
         assert_eq!(calls.reps[0].exclude, strings(&["hidden"]));

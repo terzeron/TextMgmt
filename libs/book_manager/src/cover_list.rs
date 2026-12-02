@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use super::{BookManager, BookResponse, MAX_CATEGORY_PAGE_SIZE};
 use book_model::book_metadata::Book;
 pub use cover_browse::work_directory;
-use cover_browse::{CoverEntry, CoverGroup, CoverStats, MISSING_TIME, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works, rank_candidates};
+use cover_browse::{CoverEntry, CoverGroup, CoverStats, MISSING_TIME, latest_rank, merge_cover_page, plan_cover_scope, plan_latest_works};
 use search_manager::{CoverFileHits, decode_category_cursor, encode_category_cursor};
 use sysdeps::FsOps;
 pub use uncovered_book_finder::{CoverBooksPager, CoverPage};
@@ -30,7 +30,7 @@ const COVER_GENERATION_LIMIT: usize = 10;
 /// 표지가 없다는 판정 표시 파일의 확장자. 썸네일(`.jpg`)과 같은 이름에 확장자만 다르다.
 pub const NO_COVER_EXTENSION: &str = "none";
 /// 대표 권의 커버를 못 만들 때 화면이 차례로 시도하는 같은 작품의 다른 권 수.
-const COVER_FALLBACK_COUNT: usize = 3;
+const COVER_FALLBACK_COUNT: usize = 1;
 
 struct CoverSlots(Arc<tokio::sync::Semaphore>);
 impl Default for CoverSlots {
@@ -189,7 +189,7 @@ impl BookManager {
     }
 
     /// 카테고리가 속한 작품 디렉터리(`숫자_이름/작품`)의 대표 권과 작품명. 작품 디렉터리가 아니거나 권이 없으면 `None`이다.
-    /// 대표 권은 최신 만화 목록과 같은 규칙(1권 우선)으로 고른다.
+    /// 대표 권은 최신 만화 목록과 같은 규칙(경로순 첫 권)으로 고른다.
     pub async fn get_work_cover(&self, category: &str, exclude_categories: &[String]) -> Result<Option<(Book, String)>, String> {
         let Some((key, name)) = work_directory(category) else { return Ok(None) };
         let (keys, excluded) = (vec![key.clone()], exclude_categories.to_vec());
@@ -270,12 +270,13 @@ impl BookManager {
     }
 
     /// 작품 디렉터리의 대표 후보를 (대표 책, 대체 책들)로 만든다. 후보가 없으면 `None`이다.
+    /// 후보는 파일 경로순이다. 일련번호를 자릿수 맞춰 붙이므로 맨 앞이 첫 회차이고, 그 권이 대표다.
     /// 대표 문서가 깨졌으면 오류다. 대체 문서가 깨졌으면 그 권만 빼고 로그를 남긴다.
     fn group_cover_books(&self, hits: &[(i64, Value)]) -> Result<Option<(Book, Vec<Book>)>, String> {
-        let mut ranked = rank_candidates(hits).into_iter().take(1 + COVER_FALLBACK_COUNT);
-        let Some((book_id, doc)) = ranked.next() else { return Ok(None) };
-        let representative = self.try_make_book(book_id, &doc, 0.0)?;
-        let others = ranked.filter_map(|(id, doc)| self.try_make_book(id, &doc, 0.0).map_err(|error| log::warn!("대체 커버 후보를 건너뛴다(book_id={id}): {error}")).ok()).collect();
+        let mut candidates = hits.iter().take(1 + COVER_FALLBACK_COUNT);
+        let Some((book_id, doc)) = candidates.next() else { return Ok(None) };
+        let representative = self.try_make_book(*book_id, doc, 0.0)?;
+        let others = candidates.filter_map(|(id, doc)| self.try_make_book(*id, doc, 0.0).map_err(|error| log::warn!("대체 커버 후보를 건너뛴다(book_id={id}): {error}")).ok()).collect();
         Ok(Some((representative, others)))
     }
 }

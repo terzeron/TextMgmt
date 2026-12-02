@@ -209,14 +209,14 @@ describe("CoverGrid", () => {
       ],
     };
 
-    it("대표 커버가 실패하면 다음 권 커버를 요청하고 링크도 그 권으로 바꾼다", () => {
+    it("대표 커버가 실패하면 다음 권 커버를 요청하고 링크는 대표 권에 둔다", () => {
       render(<CoverGrid results={[work]} basePath="/comics-view" />);
       expect(document.querySelector("img").getAttribute("src")).toMatch(/\/comics\/cover\/1\?/);
 
       fireEvent.error(document.querySelector("img"));
 
       expect(document.querySelector("img").getAttribute("src")).toMatch(/\/comics\/cover\/2\?/);
-      expect(screen.getByRole("link").getAttribute("href")).toMatch(/^\/comics-view\/2\?/);
+      expect(screen.getByRole("link").getAttribute("href")).toMatch(/^\/comics-view\/1\?/);
       expect(screen.getByText("작품")).toBeTruthy();
     });
 
@@ -226,10 +226,10 @@ describe("CoverGrid", () => {
 
       expect(document.querySelector("img")).toBeNull();
       expect(screen.getByText("PDF")).toBeTruthy();
-      expect(screen.getByRole("link").getAttribute("href")).toMatch(/^\/comics-view\/3\?/);
+      expect(screen.getByRole("link").getAttribute("href")).toMatch(/^\/comics-view\/1\?/);
     });
 
-    it("대체 후보 없이 category가 비면 _root로 링크한다", () => {
+    it("category가 비면 _root로 링크한다", () => {
       render(
         <CoverGrid
           results={[{ book_id: 5, file_type: "pdf", fallbacks: [{ book_id: 6, file_type: "pdf" }] }]}
@@ -237,7 +237,7 @@ describe("CoverGrid", () => {
         />,
       );
       fireEvent.error(document.querySelector("img"));
-      expect(screen.getByRole("link").getAttribute("href")).toBe("/comics-view/6?category=_root");
+      expect(screen.getByRole("link").getAttribute("href")).toBe("/comics-view/5?category=_root");
     });
   });
 
