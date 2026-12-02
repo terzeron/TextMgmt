@@ -22,7 +22,8 @@ spec:
       initContainers:
         - name: wait-for-es
           # apk 패키지 DB로 정기 CVE 검사가 가능하며, 기존 nc 대기 명령을 지원한다.
-          image: docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+          # 공식 alpine:3.24.4에 apk upgrade만 한 이미지(~/k8s/security-images/alpine).
+          image: registry.terzeron.com/security/alpine@sha256:3d68062115bc788ff16b158111c76ff7d677277576555566d00bdbcde3083aea
           resources:
             requests: { cpu: "10m", memory: "8Mi" }
             limits: { cpu: "100m", memory: "32Mi" }
