@@ -1275,9 +1275,9 @@ dependencies = [
 
 [[package]]
 name = "epubveri"
-version = "0.47.0"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a828c0ee9d719442154dff02190700a1b9bbb2e8f4a5f2958d46d6a043e6bbc1"
+checksum = "9440d93df36ec431f0a53ebee2ff14b81074240a1dffb60a93736b7051dc2e37"
 dependencies = [
  "flate2",
  "roxmltree",
@@ -3762,9 +3762,9 @@ dependencies = [
 
 [[package]]
 name = "styloria"
-version = "0.21.0"
+version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d8cb8448e7728986bdb80b509085ff366f50bea769492cbad8227b54f316765"
+checksum = "027dbc0a49b1348022933d07a7d50d5e0c5d820e3c037ae74e296a0fcf4b4a94"
 
 [[package]]
 name = "subtle"
@@ -3828,7 +3828,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
