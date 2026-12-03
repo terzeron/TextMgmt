@@ -24,7 +24,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # Runtime includes only the Rust server, its loader/PDF worker subprocesses and the
 # external tools still required for office conversion.
-FROM debian:trixie-slim
+# Ubuntu supplies the Expat/libxml2 fixes that Debian 13 does not yet ship.
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
 ARG APT_REFRESH=0
 ARG USER_ID=1000
 ARG USER_NAME=terzeron
@@ -34,12 +35,12 @@ RUN : "apt refresh ${APT_REFRESH}" && \
     apt-get install -y --no-install-recommends \
         libreoffice-writer-nogui \
         fonts-noto-cjk \
-        libjpeg62-turbo zlib1g libfreetype6 libharfbuzz0b libopenjp2-7 libfontconfig1 \
+        libjpeg62 zlib1g libfreetype6 libharfbuzz0b libopenjp2-7 libfontconfig1 \
         ca-certificates \
-        libssl3t64 && \
+        libssl3t64 libstdc++6 && \
     rm -rf /var/lib/apt/lists/*
 
-RUN useradd --uid "$USER_ID" --create-home "$USER_NAME" && \
+RUN usermod --login "$USER_NAME" --uid "$USER_ID" --home /home/"$USER_NAME" ubuntu && \
     mkdir -p /app /books /comics /home/"$USER_NAME"/.cache /home/"$USER_NAME"/.config && \
     chown -R "$USER_ID:$USER_ID" /app /books /comics /home/"$USER_NAME"
 

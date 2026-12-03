@@ -97,7 +97,9 @@ export default function Home() {
     return (
         <div>
             <div className="jumbotron jumbotron-fluid">
-                <div className="container mt-3 ms-3 pb-5">
+                {/* .container는 App.css에서 min-width 100%라 바깥 margin을 더하면 화면 폭을 넘는다.
+                    여백은 안쪽 padding으로 좌우 대칭으로 둔다. */}
+                <div className="mt-3 px-2 pb-5">
                     <h1 className="display-5">우진은채네 책방</h1>
                     <p className="lead">책과 만화가 함께하는 책방에 오신 것을 환영합니다.</p>
                     <CoverShelf title="최근 조회" testId="recent-view" booksByType={recentViews} />
