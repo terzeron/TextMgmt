@@ -11,7 +11,7 @@ eck-elasticsearch:
   enabled: true
   fullnameOverride: elasticsearch
   version: &stack_version 9.5.7
-  image: registry.terzeron.com/security/elasticsearch@sha256:9f5c7b7744c92fb884ebb723219f418a723633399f360f4a0af240e60e98b92e
+  image: registry.terzeron.com/security/elasticsearch@sha256:9fb79f204bca0123e6c90a2bdb5745120e9144c6b636134b87f7916fb798d811
   # http.tls 기본값(자체서명 인증서로 TLS 활성) 사용. 전송 구간 평문 전송 방지.
   nodeSets:
     - name: default
